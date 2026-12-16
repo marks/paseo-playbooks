@@ -626,8 +626,8 @@ export function PlaybooksScreen(props: PluginScreenProps & { store: OverviewStor
   const peersLoaded = selectedPeers.length === peerHosts.length && selectedPeers.every((state) => !state.loading);
   const loaded = activeLoaded && peersLoaded;
   const showLoading = !loaded && allRuns.length === 0 && !overview.error;
-  const onOpenWorkspace = navigation ? (workspaceId: string, host?: HostRef) => navigation.openWorkspace({ workspaceId, ...(host?.serverId ? { serverId: host.serverId } : {}) }) : undefined;
-  const onOpenAgent = navigation ? (agentId: string, host?: HostRef) => navigation.openAgent({ agentId, ...(host?.serverId ? { serverId: host.serverId } : {}) }) : undefined;
+  const onOpenWorkspace = navigation ? (workspaceId: string, host?: HostRef) => navigation.openWorkspace({ workspaceId, ...(host?.serverId ? { serverId: host.serverId, ...(navigation.supportsFocusHost === true ? { focusHost: true } : {}) } : {}) }) : undefined;
+  const onOpenAgent = navigation ? (agentId: string, host?: HostRef) => navigation.openAgent({ agentId, ...(host?.serverId ? { serverId: host.serverId, ...(navigation.supportsFocusHost === true ? { focusHost: true } : {}) } : {}) }) : undefined;
   return (
     <StoreContext.Provider value={store}>
     <HostRefreshContext.Provider value={refreshPeers}>
@@ -1174,7 +1174,13 @@ function NeedsYouRow(props: {
       {open ? (
         <View style={{ paddingHorizontal: 12, paddingBottom: 12, paddingLeft: props.compact ? 12 : 116, maxWidth: 760 }}>
           {remote ? (
-            <Text style={{ color: theme.colors.foregroundMuted, fontSize: 12 }}>{t("cards.host.remoteGate", { host: props.hostLabel })}</Text>
+            <View style={{ gap: 8 }}>
+              <Text style={{ color: theme.colors.foregroundMuted, fontSize: 12 }}>{t("cards.host.remoteGate", { host: props.hostLabel })}</Text>
+              <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
+                {props.onOpenWorkspace ? <Button theme={theme} label={t("cards.host.openWorkspace")} onPress={() => props.onOpenWorkspace!(run.workspaceId, hostOf(run))} /> : null}
+                {props.onOpenAgent && run.managerAgentId ? <Button theme={theme} label={t("cards.host.openManager")} onPress={() => props.onOpenAgent!(run.managerAgentId, hostOf(run))} /> : null}
+              </View>
+            </View>
           ) : (
             <>
               <GateActions theme={theme} run={run} gate={gate} hostLabel={props.hostLabel} onDecided={refresh} />
@@ -1234,7 +1240,13 @@ function WaitingRow(props: {
       {open ? (
         <View style={{ paddingHorizontal: 12, paddingBottom: 12, maxWidth: 760 }}>
           {remote ? (
-            <Text style={{ color: theme.colors.foregroundMuted, fontSize: 12 }}>{t("cards.host.remoteGate", { host: props.hostLabel })}</Text>
+            <View style={{ gap: 8 }}>
+              <Text style={{ color: theme.colors.foregroundMuted, fontSize: 12 }}>{t("cards.host.remoteGate", { host: props.hostLabel })}</Text>
+              <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
+                {props.onOpenWorkspace ? <Button theme={theme} label={t("cards.host.openWorkspace")} onPress={() => props.onOpenWorkspace!(run.workspaceId, hostOf(run))} /> : null}
+                {props.onOpenAgent && run.managerAgentId ? <Button theme={theme} label={t("cards.host.openManager")} onPress={() => props.onOpenAgent!(run.managerAgentId, hostOf(run))} /> : null}
+              </View>
+            </View>
           ) : (
             <GateActions theme={theme} run={run} gate={gate} hostLabel={props.hostLabel} onDecided={refresh} />
           )}
