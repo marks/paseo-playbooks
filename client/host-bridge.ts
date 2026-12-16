@@ -1,5 +1,5 @@
 import { getPaseoClient } from "@getpaseo/plugin/client";
-import { useCallback, useEffect, useState } from "react";
+import { useEffect, useState } from "react";
 import type { PaseoApi } from "@getpaseo/client";
 import { peerOverviewFromWorkspaces, type HostedLaunch, type HostedRun, type PeerWorkspace, type PeerWorkspaceInfo } from "./peer-snapshot";
 
@@ -167,10 +167,9 @@ export function watchPeerHostOverviews(
  * `docs/adrs/2026-12-16-multi-host-playbooks-view.md`) through each host's native Paseo workspace
  * list. A host keeps its last known state while it is offline.
  */
-export function usePeerHostOverviews(peers: readonly PeerHostSummary[], revision = 0): { byHost: ReadonlyMap<string, PeerHostState>; refresh(): void } {
+export function usePeerHostOverviews(peers: readonly PeerHostSummary[], revision = 0): { byHost: ReadonlyMap<string, PeerHostState> } {
   const [byHost, setByHost] = useState<Map<string, PeerHostState>>(() => new Map());
-  const [localRevision, setLocalRevision] = useState(0);
-  const key = peers.map((peer) => `${peer.serverId}:${peer.label}:${peer.status}`).join("|") + `|${revision}|${localRevision}`;
+  const key = peers.map((peer) => `${peer.serverId}:${peer.label}:${peer.status}`).join("|") + `|${revision}`;
 
   useEffect(() => {
     return watchPeerHostOverviews(peers, getPaseoClient, (serverId, label, online, patch) => {
@@ -180,10 +179,9 @@ export function usePeerHostOverviews(peers: readonly PeerHostSummary[], revision
         return next;
       });
     });
-    // The key captures every peer id/label/status and both revisions; `peers` itself is rebuilt each render.
+    // The key captures every peer id/label/status and the refresh revision; `peers` itself is rebuilt each render.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [key]);
 
-  const refresh = useCallback(() => setLocalRevision((value) => value + 1), []);
-  return { byHost, refresh };
+  return { byHost };
 }

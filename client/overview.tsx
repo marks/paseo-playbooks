@@ -54,15 +54,9 @@ export const SCREEN_ID = "playbooks";
 
 /** The screen's store, for the rows that refresh it after an action (deciding a gate, marking a run seen). */
 const StoreContext = createContext<OverviewStore | null>(null);
-const HostRefreshContext = createContext<(() => void) | null>(null);
-
 function useStoreRefresh(): () => void {
   const store = useContext(StoreContext);
-  const refreshHosts = useContext(HostRefreshContext);
-  return () => {
-    store?.refresh();
-    refreshHosts?.();
-  };
+  return () => store?.refresh();
 }
 
 // ---------------------------------------------------------------- sidebar row
@@ -489,7 +483,7 @@ export function PlaybooksScreen(props: PluginScreenProps & { store: OverviewStor
     () => hostChoices.filter((host) => host.serverId !== props.host.id && selectedSet.has(host.serverId)),
     [hostChoices, props.host.id, selectedHostsKey], // eslint-disable-line react-hooks/exhaustive-deps
   );
-  const { byHost: peerStateById, refresh: refreshPeers } = usePeerHostOverviews(peerHosts, refreshTick);
+  const { byHost: peerStateById } = usePeerHostOverviews(peerHosts, refreshTick);
   const localHost: HostRef = useMemo(() => ({ serverId: null, label: props.host.label, online: true }), [props.host.label]);
   const selectedPeers = peerHosts.map((host) => peerStateById.get(host.serverId)).filter((state): state is NonNullable<typeof state> => Boolean(state));
   const allRuns = useMemo(() => {
@@ -630,7 +624,6 @@ export function PlaybooksScreen(props: PluginScreenProps & { store: OverviewStor
   const onOpenAgent = navigation ? (agentId: string, host?: HostRef) => navigation.openAgent({ agentId, ...(host?.serverId ? { serverId: host.serverId, ...(navigation.supportsFocusHost === true ? { focusHost: true } : {}) } : {}) }) : undefined;
   return (
     <StoreContext.Provider value={store}>
-    <HostRefreshContext.Provider value={refreshPeers}>
     <View style={{ flex: 1, flexDirection: "row", backgroundColor: theme.colors.surface0 }}>
       <View style={{ flex: 1 }}>
         <View style={{ zIndex: 60 }}>
@@ -886,7 +879,6 @@ export function PlaybooksScreen(props: PluginScreenProps & { store: OverviewStor
         />
       ) : null}
     </View>
-    </HostRefreshContext.Provider>
     </StoreContext.Provider>
   );
 }
@@ -1068,7 +1060,7 @@ function HostMenu(props: {
           <Text style={{ color: theme.colors.foregroundMuted, fontSize: 11, fontWeight: "600", paddingHorizontal: 10, paddingVertical: 6 }}>{t("cards.host.title")}</Text>
           <Pressable
             accessibilityRole="menuitem"
-            accessibilityState={{ checked: all }}
+            accessibilityState={{ selected: all }}
             accessibilityLabel={t("cards.host.all")}
             onPress={() => props.onAll()}
             style={{ flexDirection: "row", alignItems: "center", gap: 8, paddingHorizontal: 10, paddingVertical: 7, borderRadius: 6 }}
@@ -1083,7 +1075,7 @@ function HostMenu(props: {
               <Pressable
                 key={host.serverId}
                 accessibilityRole="menuitem"
-                accessibilityState={{ checked }}
+                accessibilityState={{ selected: checked }}
                 accessibilityLabel={t("cards.host.toggle", { host: host.label })}
                 onPress={() => props.onToggle(host.serverId)}
                 style={{ flexDirection: "row", alignItems: "center", gap: 8, paddingHorizontal: 10, paddingVertical: 7, borderRadius: 6 }}

@@ -43,8 +43,14 @@ workspace metadata:
   has no cross-host mutation surface to abuse: workspace metadata can only leak the hot summary, not
   trigger run actions.
 - Every participating host must run a plugin version with the bridge. Snapshot payloads live in
-  workspace metadata, so only hot state is published and should stay compact.
+  workspace metadata, so only hot state is published and should stay compact. For now a snapshot is
+  the full run summary (step/block structure included) so remote rows render like local ones; if
+  payload size becomes a problem, the detail can move to an on-demand read instead.
+- A pending launch with no workspace and no run on its host has no metadata anchor to ride on, so it
+  is not published (rare: launches normally reserve or create a workspace).
 - Cross-host decisions require opening the owning host's workspace; the unified view is for
   visibility and triage, not for acting in place.
+- The sidebar "Needs you" badge stays active-host-only for now: it has no screen context to share
+  the host selection, so it can disagree with the merged count on the screen.
 - Remote done history, starting runs on another host, and the analytics/quota/profiles tabs across
   hosts remain out of scope.

@@ -86,7 +86,8 @@ export class HostBridge {
       }
       // Launches with no run yet have no workspace of their own; they ride along every published
       // workspace snapshot and are deduplicated by the client. With no run workspace at all, a
-      // launch that names one gets a workspace-only snapshot so it is not lost.
+      // launch that names one gets a workspace-only snapshot so it is not lost. A launch with no
+      // workspace and no run on the host has no metadata anchor, so it is not published (rare).
       if (groups.size === 0 && launches.length > 0) {
         const anchor = launches.find((launch) => launch.workspaceId)?.workspaceId;
         if (anchor) groups.set(anchor, []);
