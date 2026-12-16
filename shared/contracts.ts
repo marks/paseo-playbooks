@@ -3,6 +3,7 @@ import { defineRpc } from "@getpaseo/plugin";
 import { z } from "zod";
 import { AnalyticsSchema } from "./analytics";
 import { WorkspaceBadgesSchema } from "./workspace-badges";
+import { HostBridgeLaunchSchema } from "./host-bridge";
 import { QuotaLimitationSchema } from "./quota-limitation";
 import { AdmissionStatusSchema, PlaybookEntrySchema, ProfileInfoSchema, RoleSchema, RunSchema, GateWaitConditionSchema, StepSchema, RunSummarySchema, ScriptOutputSchema, VarValueSchema } from "./types";
 
@@ -300,18 +301,7 @@ export const overviewStateRpc = defineRpc({
   input: z.object({}),
   output: z.object({
     runs: z.array(RunSummarySchema),
-    launches: z.array(z.object({
-      runId: z.string(),
-      playbook: z.string(),
-      projectId: z.string().nullable(),
-      workspaceId: z.string().nullable(),
-      managerAgentId: z.string().nullable(),
-      waiting: z.boolean(),
-      error: z.string().nullable(),
-      dismissible: z.boolean().default(false),
-      deferred: z.enum(["deferred", "blocked"]).optional(),
-      blockers: z.array(LaunchBlockerSchema).default([]),
-    })).default([]),
+    launches: z.array(HostBridgeLaunchSchema).default([]),
   }),
 });
 

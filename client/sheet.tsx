@@ -21,6 +21,8 @@ import { RichMarkdown } from "./rich";
 import { detailEn } from "./i18n-detail";
 import { graphEn } from "./i18n-graph";
 import type { Tr } from "./tr";
+import { useHostedRpc } from "./host-bridge";
+import { viaOfRun } from "./peer-snapshot";
 
 /** A raw status as words: a known run, gate or step status is translated, anything else (a playbook's own outcome) is shown as stored. */
 export function statusText(t: Tr, status: string): string {
@@ -119,10 +121,10 @@ function destinationLabel(t: Tr, run: Pick<RunSummary, "playbook">, gate: Gate, 
 }
 
 /** A pending gate: its summary, collapsed details, and one full-width button per choice. Choices that take a comment open a text box with Send. */
-export function GateActions(props: { theme: Theme; run: Pick<RunSummary, "id" | "playbook">; gate: Gate; hostLabel: string; onDecided?: () => void }) {
+export function GateActions(props: { theme: Theme; run: Pick<RunSummary, "id" | "playbook" | "workspaceId">; gate: Gate; hostLabel: string; onDecided?: () => void }) {
   const { theme, run, gate } = props;
   const { t } = useTranslation(messages);
-  const decide = useRpc(decideGateRpc);
+  const decide = useHostedRpc(decideGateRpc);
   const queryClient = useQueryClient();
   const toast = useToast();
   const [open, setOpen] = useState<string | null>(null);
@@ -134,7 +136,7 @@ export function GateActions(props: { theme: Theme; run: Pick<RunSummary, "id" | 
   const submit = async (choice: GateChoice, withComment: string) => {
     setBusy(true);
     try {
-      const result = await decide({ runId: run.id, gateId: gate.id, decision: choice.id, comment: withComment, hostLabel: props.hostLabel });
+      const result = await decide({ runId: run.id, gateId: gate.id, decision: choice.id, comment: withComment, hostLabel: props.hostLabel }, viaOfRun(run));
       toast.show(result.alreadyDecided ? t("detail.sheet.alreadyDecided", { decision: result.decision }) : t("detail.sheet.sentChoice", { label: choice.label }), { variant: "success" });
       setOpen(null);
       setComment("");

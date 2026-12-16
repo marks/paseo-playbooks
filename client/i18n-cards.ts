@@ -1,5 +1,14 @@
 /** The "cards" catalogue fragment, merged into client/i18n.ts under the `cards` key. English is the source. */
 export const cardsEn = {
+  host: {
+    chip: "Hosts ({{selected}}/{{total}})",
+    title: "Hosts shown in Playbooks",
+    all: "All hosts",
+    offline: "Offline",
+    offlineLine: "{{host}} is offline: showing its last known state.",
+    errorLine: "{{host}}: {{error}}",
+    toggle: "Show runs from {{host}}",
+  },
   launch: { deferred: "Waiting for prerequisites", blocked: "Blocked", reservations: "Launch reservations ({{count}})", dismiss: "Dismiss", playbook: "Playbook", runId: "Run ID", status: "Status", actions: "Actions", openWorkspace: "Open workspace", starting: "Starting", permission: "Waiting for permission", openManager: "Open manager", modeWarning: "The manager may ask for permission. Set manager.mode in the playbook or project defaults for unattended runs." },
   summary: {
     needsYou_one: "needs you",
@@ -201,6 +210,15 @@ export const cardsEn = {
 } as const;
 
 export const cardsFr = {
+  host: {
+    chip: "Hôtes ({{selected}}/{{total}})",
+    title: "Hôtes affichés dans Playbooks",
+    all: "Tous les hôtes",
+    offline: "Hors ligne",
+    offlineLine: "{{host}} est hors ligne : affichage du dernier état connu.",
+    errorLine: "{{host}} : {{error}}",
+    toggle: "Afficher les exécutions de {{host}}",
+  },
   launch: { deferred: "En attente des prérequis", blocked: "Bloqué", reservations: "Réservations de lancement ({{count}})", dismiss: "Masquer", playbook: "Playbook", runId: "ID d’exécution", status: "État", actions: "Actions", openWorkspace: "Ouvrir l’espace de travail", starting: "Démarrage", permission: "En attente d’autorisation", openManager: "Ouvrir le gestionnaire", modeWarning: "Le gestionnaire peut demander une autorisation. Configurez manager.mode dans le playbook ou les valeurs par défaut du projet pour les exécutions sans surveillance." },
   summary: {
     needsYou_one: "attend votre décision",
@@ -402,6 +420,15 @@ export const cardsFr = {
 } as const;
 
 export const cardsZh = {
+  host: {
+    chip: "主机 ({{selected}}/{{total}})",
+    title: "Playbooks 中显示的主机",
+    all: "所有主机",
+    offline: "离线",
+    offlineLine: "{{host}} 已离线：显示上次已知状态。",
+    errorLine: "{{host}}：{{error}}",
+    toggle: "显示 {{host}} 的运行",
+  },
   launch: { deferred: "等待启动条件", blocked: "已阻塞", reservations: "启动预留（{{count}}）", dismiss: "隐藏", playbook: "Playbook", runId: "运行 ID", status: "状态", actions: "操作", openWorkspace: "打开工作区", starting: "正在启动", permission: "等待授权", openManager: "打开管理器", modeWarning: "管理器可能会请求权限。若要无人值守运行，请在 Playbook 或项目默认配置中设置 manager.mode。" },
   summary: {
     needsYou_other: "项需要你处理",

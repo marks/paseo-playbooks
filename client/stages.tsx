@@ -1,4 +1,4 @@
-import { useRpc, useTranslation } from "@getpaseo/plugin/client";
+import { useTranslation } from "@getpaseo/plugin/client";
 import { useQuery } from "@tanstack/react-query";
 import { Fragment, useEffect, useState } from "react";
 import { Pressable, Text, View } from "react-native";
@@ -11,9 +11,11 @@ import { englishTr, type Tr } from "./tr";
 import type { Theme } from "./theme";
 import { runTone } from "./run-tabs";
 import { semanticColor } from "./semantic-colors";
+import { useHostedRpc } from "./host-bridge";
+import { viaOfRun, type HostRef } from "./peer-snapshot";
 
 /** What the stages need of a run: a summary or a whole run. */
-export type StageRun = Pick<RunSummary, "id" | "createdAt" | "status" | "batch" | "jobs" | "playbook" | "gates" | "after" | "pausedAt" | "rateHold">;
+export type StageRun = Pick<RunSummary, "id" | "workspaceId" | "createdAt" | "status" | "batch" | "jobs" | "playbook" | "gates" | "after" | "pausedAt" | "rateHold"> & { hostInfo?: HostRef };
 
 /** The batches of a pipeline, newest first. */
 export function batchesOf(pipeline: StageRun, runs: readonly StageRun[]): StageRun[] {
@@ -41,10 +43,10 @@ export function openJobsLabel(pipeline: StageRun, t: Tr = englishTr): string {
 function AdmissionInfo(props: { theme: Theme; pipeline: StageRun; stage: Stage; waiting: number }) {
   const { theme, pipeline, stage } = props;
   const { t } = useTranslation(messages);
-  const fetchStatus = useRpc(admissionStatusRpc);
+  const fetchStatus = useHostedRpc(admissionStatusRpc);
   const query = useQuery({
-    queryKey: ["playbooks", "admission", pipeline.id],
-    queryFn: () => fetchStatus({ runId: pipeline.id }),
+    queryKey: ["playbooks", "admission", pipeline.hostInfo?.serverId ?? "local", pipeline.id],
+    queryFn: () => fetchStatus({ runId: pipeline.id }, viaOfRun(pipeline)),
     refetchInterval: props.waiting > 0 ? ADMISSION_POLL_MS : false,
   });
   const [now, setNow] = useState(() => Date.now());

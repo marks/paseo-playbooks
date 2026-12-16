@@ -1,4 +1,4 @@
-import { useRpc, useTranslation } from "@getpaseo/plugin/client";
+import { useTranslation } from "@getpaseo/plugin/client";
 import { TextInput, useToast } from "@getpaseo/plugin/client/ui";
 import { useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
@@ -10,6 +10,8 @@ import type { Gate, RunSummary } from "../shared/types";
 import { messages } from "./i18n";
 import type { Theme } from "./theme";
 import { semanticColor } from "./semantic-colors";
+import { useHostedRpc } from "./host-bridge";
+import { hostOf, viaOfRun } from "./peer-snapshot";
 
 type Kind = DeferDraft["kind"];
 const KINDS: { kind: Kind; label: "detail.defer.manual" | "detail.defer.date" | "detail.defer.runEnded" | "detail.defer.gateDecided" }[] = [
@@ -37,7 +39,7 @@ function Chip(props: { theme: Theme; label: string; on: boolean; onPress(): void
 export function DeferForm(props: { theme: Theme; run: RunSummary; gate: Gate; hostLabel: string; others: RunSummary[]; onDone(): void }) {
   const { theme, run, gate } = props;
   const { t } = useTranslation(messages);
-  const defer = useRpc(deferGateRpc);
+  const defer = useHostedRpc(deferGateRpc);
   const toast = useToast();
   const queryClient = useQueryClient();
   const [reason, setReason] = useState("");
@@ -47,7 +49,8 @@ export function DeferForm(props: { theme: Theme; run: RunSummary; gate: Gate; ho
   const [runId, setRunId] = useState("");
   const [gateId, setGateId] = useState("");
   const [busy, setBusy] = useState(false);
-  const sameProject = props.others.filter((other) => other.projectId === run.projectId && other.id !== run.id);
+  const hostId = hostOf(run as RunSummary & { hostInfo?: unknown })?.serverId ?? null;
+  const sameProject = props.others.filter((other) => other.projectId === run.projectId && other.id !== run.id && (hostOf(other)?.serverId ?? null) === hostId);
   const draft: DeferDraft =
     kind === "manual" ? { kind, note: text, remind } : kind === "date" ? { kind, when: text, remind } : kind === "run_ended" ? { kind, runId, remind } : { kind, runId, gateId, remind };
   const input = { borderRadius: 8, borderWidth: 1, borderColor: theme.colors.border, padding: 8, color: theme.colors.foreground, backgroundColor: theme.colors.surface2 } as const;
@@ -56,7 +59,7 @@ export function DeferForm(props: { theme: Theme; run: RunSummary; gate: Gate; ho
     if (!request.ok) return toast.error(request.error);
     setBusy(true);
     try {
-      await defer({ runId: run.id, gateId: gate.id, reason: reason.trim(), condition: request.condition, remindAt: request.remindAt, hostLabel: props.hostLabel });
+      await defer({ runId: run.id, gateId: gate.id, reason: reason.trim(), condition: request.condition, remindAt: request.remindAt, hostLabel: props.hostLabel }, viaOfRun(run));
       toast.show(t("detail.defer.moved"), { variant: "success" });
       props.onDone();
       await queryClient.invalidateQueries({ queryKey: ["playbooks"] });
@@ -124,10 +127,10 @@ export function WaitingInfo(props: { theme: Theme; gate: Gate }) {
 }
 
 /** Brings a deferred gate back to Needs you (it does not decide it). */
-export function BringBack(props: { theme: Theme; run: Pick<RunSummary, "id">; gate: Gate; hostLabel: string }) {
+export function BringBack(props: { theme: Theme; run: Pick<RunSummary, "id" | "workspaceId"> & { hostInfo?: { serverId: string | null; label: string; online: boolean } }; gate: Gate; hostLabel: string }) {
   const { theme } = props;
   const { t } = useTranslation(messages);
-  const back = useRpc(returnGateRpc);
+  const back = useHostedRpc(returnGateRpc);
   const toast = useToast();
   const queryClient = useQueryClient();
   const [busy, setBusy] = useState(false);
@@ -139,7 +142,7 @@ export function BringBack(props: { theme: Theme; run: Pick<RunSummary, "id">; ga
       onPress={async () => {
         setBusy(true);
         try {
-          await back({ runId: props.run.id, gateId: props.gate.id, hostLabel: props.hostLabel });
+          await back({ runId: props.run.id, gateId: props.gate.id, hostLabel: props.hostLabel }, viaOfRun(props.run as RunSummary));
           await queryClient.invalidateQueries({ queryKey: ["playbooks"] });
         } catch (error) {
           toast.error(error instanceof Error ? error.message : String(error));

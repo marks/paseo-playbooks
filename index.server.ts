@@ -59,6 +59,7 @@ import {
   startRun,
 } from "./shared/contracts";
 import { summarizeRun } from "./shared/types";
+import { HostBridge } from "./server/host-bridge";
 import { leanRun, stepDetail } from "./shared/lean";
 import { readEventCoreConfig, setProjectProfile } from "./server/config";
 import { hasPlaybooks, loadPlaybooksForDisplay, projectProfilesForDisplay } from "./server/loader";
@@ -93,20 +94,36 @@ export default function contribute(server: PluginServerContext) {
     return store.init();
   });
   const runtime = new Runtime(store);
+  const bridge = new HostBridge({
+    snapshot: () => overviewState(),
+    invoke: async (method, input, paseo) => {
+      const entry = localHandlers.get(method);
+      if (!entry) throw new UserError(`unknown action: ${method}`);
+      await enter(paseo);
+      const parsed = await entry.contract.input.parseAsync(input);
+      return entry.handler(parsed, { paseo });
+    },
+  });
+  store.onChange(() => bridge.requestPublish());
 
   /** Every entry point waits for the store, hands the runtime the daemon API and waits (briefly) for the runs to be picked up again, never for the sweeps or the session reload. */
   const enter = async (paseo: PaseoApi) => {
     await ready;
     await runtime.enter(paseo);
+    bridge.attach(paseo);
   };
   const quietly = (label: string, fn: () => Promise<void>) =>
     fn().catch((error) => console.error(`[playbooks] ${label} failed:`, error));
   type PluginWireInput<Value> = Value extends Uint8Array ? Uint8Array : Value;
   // Request/response RPCs only: `server.handle` is overloaded since SDK 0.17 (subscriptions), and this wrapper serves the RPC overload.
+  // The handlers are also kept by method name so the host bridge can run a whitelisted action
+  // received from another host through the same code path as a local RPC.
+  const localHandlers = new Map<string, { contract: PluginRpcContract; handler: (input: unknown, context: PluginHandlerContext) => unknown }>();
   const handle = <I extends ZodType, O extends ZodType>(
     contract: PluginRpcContract<I, O>,
     handler: (input: ZodOutput<I>, context: PluginHandlerContext) => PluginWireInput<ZodInput<O>> | Promise<PluginWireInput<ZodInput<O>>>,
-  ) =>
+  ) => {
+    localHandlers.set(contract.name, { contract: contract as PluginRpcContract, handler: handler as (input: unknown, context: PluginHandlerContext) => unknown });
     server.handle(contract, async (input, context) => {
       await enter(context.paseo);
       try {
@@ -116,6 +133,7 @@ export default function contribute(server: PluginServerContext) {
         throw error;
       }
     });
+  };
 
   // Tools: report_step_result and read-only validate_playbooks for step agents; manager tools for agents whose workspace has
   // playbooks (or that already manage a run); common tools for other agents and start_playbook for any
@@ -239,7 +257,7 @@ export default function contribute(server: PluginServerContext) {
   });
   handle(quotaLimitationRpc, async ({ workspaces }) => runtime.quotaLimitation(workspaces));
   handle(analyticsStateRpc, async ({ days, playbook, projectId, timeZone }) => runtime.analytics({ days, playbook, projectId, timeZone }));
-  handle(overviewStateRpc, async () => {
+  const overviewState = async () => {
     const launches = await runtime.overviewLaunches();
     const all = store.list();
     const priorities = await runtime.priorityViews(all);
@@ -248,7 +266,8 @@ export default function contribute(server: PluginServerContext) {
       return { ...summary, jobs: summary.jobs.map((job, index) => ({ ...job, followUpPending: runtime.followUpPending(run, run.jobs[index]!) })) };
     });
     return { launches, runs };
-  });
+  };
+  handle(overviewStateRpc, overviewState);
   handle(overviewBadgesRpc, async () => {
     const runs = store.list().filter((run) => !run.archivedAt);
     return {
@@ -328,5 +347,7 @@ export default function contribute(server: PluginServerContext) {
 
   handle(addFanoutItemRpc, async ({ runId, stepId, item }) => ({ key: (await runtime.addFanoutItem({ runId, stepId, item, by: null })).key }));
 
-  return () => runtime.dispose();
+  return async () => {
+    await Promise.allSettled([bridge.dispose(), runtime.dispose()]);
+  };
 }

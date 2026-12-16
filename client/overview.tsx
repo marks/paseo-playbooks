@@ -41,6 +41,10 @@ import { OverviewRunForm, RunPlaybookButton } from "./start-form";
 import { openJobsLabel, Stages, batchName } from "./stages";
 import { stepShortTitle, stepTitle, stepTitleOf, withAlpha, type Theme } from "./theme";
 import { semanticColor } from "./semantic-colors";
+import { useHostedRpc } from "./host-bridge";
+import { hostKey, hostOf, viaOfLaunch, viaOfRun, withHost, type HostRef, type HostedLaunch, type HostedRun } from "./peer-snapshot";
+import { usePeerHostOverviews } from "./host-bridge";
+import { hostViewSettings } from "../shared/host-view-settings";
 
 /** The panel's translator, for the helpers that build text outside a component. */
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -51,10 +55,15 @@ export const SCREEN_ID = "playbooks";
 
 /** The screen's store, for the rows that refresh it after an action (deciding a gate, marking a run seen). */
 const StoreContext = createContext<OverviewStore | null>(null);
+const HostRefreshContext = createContext<(() => void) | null>(null);
 
 function useStoreRefresh(): () => void {
   const store = useContext(StoreContext);
-  return () => store?.refresh();
+  const refreshHosts = useContext(HostRefreshContext);
+  return () => {
+    store?.refresh();
+    refreshHosts?.();
+  };
 }
 
 // ---------------------------------------------------------------- sidebar row
@@ -441,9 +450,72 @@ export function PlaybooksScreen(props: PluginScreenProps & { store: OverviewStor
   const runState = runButtonState(runnableProjects.length, !definitionsReady || definitions.some((query) => query.isLoading));
   const [runForm, setRunForm] = useState(false);
 
-  const byId = useMemo(() => new Map(workspaces.map((workspace) => [workspace.id, workspace])), [workspaces]);
-  const names = useMemo(() => new Map(workspaces.map((workspace) => [workspace.id, workspace.label])), [workspaces]);
-  const allRuns = overview.runs ?? [];
+  // Hosts configured on this client, with the screen's own host first.
+  const configuredHosts = useHosts();
+  const hostSettings = useSettings(hostViewSettings);
+  const hostChoices = useMemo(() => {
+    const list: Array<{ serverId: string; label: string; status: string }> = [];
+    const seen = new Set<string>();
+    const add = (host: { serverId: string; label: string; status: string }) => {
+      if (seen.has(host.serverId)) return;
+      seen.add(host.serverId);
+      list.push(host);
+    };
+    add({ serverId: props.host.id, label: props.host.label, status: "online" });
+    for (const host of configuredHosts) add({ serverId: host.serverId, label: host.label || host.serverId, status: host.status });
+    return list;
+  }, [configuredHosts, props.host.id, props.host.label]);
+  const allHostIds = useMemo(() => hostChoices.map((host) => host.serverId), [hostChoices]);
+  const [pickedHosts, setPickedHosts] = useState<string[] | null>(null);
+  const savedHosts = pickedHosts ?? (hostSettings.status === "ready" ? hostSettings.values.hosts : undefined);
+  const selectedHostIds = useMemo(() => {
+    if (!savedHosts) return allHostIds;
+    const kept = savedHosts.filter((id) => allHostIds.includes(id));
+    return kept.length > 0 ? kept : allHostIds;
+  }, [savedHosts, allHostIds]);
+  const selectedHostKey = selectedHostIds.join("\n");
+  const selectedSet = useMemo(() => new Set(selectedHostIds), [selectedHostKey]); // eslint-disable-line react-hooks/exhaustive-deps
+  const saveHosts = (next: string[]) => {
+    setPickedHosts(next);
+    if (hostSettings.status === "ready") void hostSettings.save({ ...hostSettings.values, hosts: next }, hostSettings.revision);
+  };
+  const toggleHost = (serverId: string) => {
+    const next = selectedHostIds.includes(serverId)
+      ? selectedHostIds.length > 1 ? selectedHostIds.filter((id) => id !== serverId) : selectedHostIds
+      : [...selectedHostIds, serverId];
+    saveHosts(next);
+  };
+  const includeActive = selectedSet.has(props.host.id);
+  const peerHosts = useMemo(
+    () => hostChoices.filter((host) => host.serverId !== props.host.id && selectedSet.has(host.serverId)),
+    [hostChoices, props.host.id, selectedHostKey], // eslint-disable-line react-hooks/exhaustive-deps
+  );
+  const { byHost: peerStateById, refresh: refreshPeers } = usePeerHostOverviews(peerHosts, refreshTick);
+  const localHost: HostRef = useMemo(() => ({ serverId: null, label: props.host.label, online: true }), [props.host.label]);
+  const selectedPeers = peerHosts.map((host) => peerStateById.get(host.serverId)).filter((state): state is NonNullable<typeof state> => Boolean(state));
+  const allRuns = useMemo(() => {
+    const local = includeActive ? (overview.runs ?? []).map((run) => withHost(run, localHost)) : [];
+    const remote = selectedPeers.flatMap((state) => state.runs.map((run) => withHost(run, { serverId: state.serverId, label: state.label, online: state.online })));
+    return [...local, ...remote] as HostedRun[];
+  }, [includeActive, overview.runs, localHost, selectedPeers]);
+  const allLaunches = useMemo(() => {
+    const local = includeActive ? (overview.launches ?? []).map((launch) => withHost(launch, localHost)) : [];
+    const remote = selectedPeers.flatMap((state) => state.launches.map((launch) => withHost(launch, { serverId: state.serverId, label: state.label, online: state.online })));
+    return [...local, ...remote] as HostedLaunch[];
+  }, [includeActive, overview.launches, localHost, selectedPeers]);
+  const remoteWorkspaces = useMemo(() => {
+    const list: WorkspaceInfo[] = [];
+    for (const state of selectedPeers) for (const workspace of state.workspaces) list.push({ id: workspace.id, label: workspace.label, projectId: workspace.projectId, projectLabel: workspace.projectLabel });
+    return list;
+  }, [selectedPeers]);
+  const allWorkspaceInfos = useMemo(() => {
+    const map = new Map<string, WorkspaceInfo>();
+    for (const workspace of workspaces) map.set(workspace.id, workspace);
+    for (const workspace of remoteWorkspaces) map.set(workspace.id, workspace);
+    return [...map.values()];
+  }, [workspaces, remoteWorkspaces]);
+  const byId = useMemo(() => new Map(allWorkspaceInfos.map((workspace) => [workspace.id, workspace])), [allWorkspaceInfos]);
+  const names = useMemo(() => new Map(allWorkspaceInfos.map((workspace) => [workspace.id, workspace.label])), [allWorkspaceInfos]);
   const projectOf = (run: RunSummary) => byId.get(run.workspaceId)?.projectId ?? run.projectId;
   const projectChips = chipsOf(allRuns, projectOf, (run) => byId.get(run.workspaceId)?.projectLabel ?? run.projectId);
   const projects = [
@@ -458,7 +530,7 @@ export function PlaybooksScreen(props: PluginScreenProps & { store: OverviewStor
   const workspaceChips = project ? chipsOf(inProject, (run) => run.workspaceId, (run) => names.get(run.workspaceId) ?? run.workspaceId) : [];
   const scope = workspaceFilter && workspaceChips.some((chip) => chip.id === workspaceFilter) ? workspaceFilter : null;
   const inScope = inProject.filter((run) => !scope || run.workspaceId === scope);
-  const launches = (overview.launches ?? []).filter((launch) =>
+  const launches = allLaunches.filter((launch) =>
     (!project || launch.projectId === project) && (!scope || launch.workspaceId === scope));
   const deferred = launches.filter((launch) => launch.deferred);
   const reservations = launches.filter((launch) => !launch.deferred);
@@ -483,7 +555,7 @@ export function PlaybooksScreen(props: PluginScreenProps & { store: OverviewStor
     // A singleton's batches go under the singleton; its pipeline shows as its stages.
     const key = (run: RunSummary) => run.batch?.playbook ?? run.playbook.id;
     for (const run of list) byPlaybook.set(key(run), [...(byPlaybook.get(key(run)) ?? []), run]);
-    const pipelines = overview.runs?.filter(isPipeline) ?? [];
+    const pipelines = allRuns.filter(isPipeline);
     const groups = [...byPlaybook.entries()].map(([id, list]) => ({ id, runs: list, playbook: list[0]!.playbook, pipeline: pipelines.find((run) => run.playbook.id === id && !isTerminal(run.status)) }));
     return sortPlaybooks(groups, playbookSort, (group) => ({
       id: group.id,
@@ -547,10 +619,19 @@ export function PlaybooksScreen(props: PluginScreenProps & { store: OverviewStor
           </Text>
     </View>
   );
-  const onOpenWorkspace = navigation ? (workspaceId: string) => navigation.openWorkspace({ workspaceId }) : undefined;
-  const onOpenAgent = navigation ? (agentId: string) => navigation.openAgent({ agentId }) : undefined;
+  const showHost = selectedHostIds.length > 1 || !selectedSet.has(props.host.id);
+  const peerProblems = selectedPeers.flatMap((state) =>
+    state.error ? [{ host: state.label, text: t("cards.host.errorLine", { host: state.label, error: state.error }) }]
+    : !state.online ? [{ host: state.label, text: t("cards.host.offlineLine", { host: state.label }) }] : []);
+  const activeLoaded = !includeActive || overview.runs !== null;
+  const peersLoaded = selectedPeers.length === peerHosts.length && selectedPeers.every((state) => !state.loading);
+  const loaded = activeLoaded && peersLoaded;
+  const showLoading = !loaded && allRuns.length === 0 && !overview.error;
+  const onOpenWorkspace = navigation ? (workspaceId: string, host?: HostRef) => navigation.openWorkspace({ workspaceId, ...(host?.serverId ? { serverId: host.serverId } : {}) }) : undefined;
+  const onOpenAgent = navigation ? (agentId: string, host?: HostRef) => navigation.openAgent({ agentId, ...(host?.serverId ? { serverId: host.serverId } : {}) }) : undefined;
   return (
     <StoreContext.Provider value={store}>
+    <HostRefreshContext.Provider value={refreshPeers}>
     <View style={{ flex: 1, flexDirection: "row", backgroundColor: theme.colors.surface0 }}>
       <View style={{ flex: 1 }}>
         <View style={{ zIndex: 60 }}>
@@ -598,6 +679,7 @@ export function PlaybooksScreen(props: PluginScreenProps & { store: OverviewStor
           {/* The playbook sort sits at the right of the filter row, in the Runs tab only; zIndex so its menu opens over what follows. */}
           <View style={{ flexDirection: "row", alignItems: "flex-start", gap: 8, zIndex: 50 }}>
           <View style={{ flex: 1, minWidth: 0, flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
+            <HostMenu theme={theme} hosts={hostChoices} selected={selectedHostIds} onToggle={toggleHost} onAll={() => saveHosts(allHostIds)} />
             <Chip
               theme={theme}
               label={t("cards.chip.allProjects")}
@@ -660,14 +742,17 @@ export function PlaybooksScreen(props: PluginScreenProps & { store: OverviewStor
         </View>
 
         {overview.error ? <Text style={{ color: semanticColor(theme, "failed") }}>{overview.error}</Text> : null}
-        {overview.runs === null && !overview.error ? <Text style={{ color: theme.colors.foregroundMuted }}>{t("common.loading")}</Text> : null}
+        {peerProblems.map((problem) => (
+          <Text key={problem.host} style={{ color: semanticColor(theme, "waiting") }}>{problem.text}</Text>
+        ))}
+        {showLoading ? <Text style={{ color: theme.colors.foregroundMuted }}>{t("common.loading")}</Text> : null}
 
         {needs.length > 0 ? (
           <Raised style={{ gap: 8 }}>
             <SectionTitle theme={theme} icon="CircleDot" iconColor={semanticColor(theme, "waiting")} title={t("cards.section.needsYou")} count={needs.length} />
             <View style={{ borderRadius: 10, borderWidth: 1, borderColor: theme.colors.border, backgroundColor: theme.colors.surface1 }}>
               {needs.map(({ run, gate }, index) => (
-                <NeedsYouRow key={needsYouRowKey(run.id, gate.id)} allRuns={runs} theme={theme} run={run} gate={gate} first={index === 0} workspace={names.get(run.workspaceId) ?? run.workspaceId} hostLabel={props.host.label} compact={layout.compact} onOpenWorkspace={onOpenWorkspace} onOpenAgent={onOpenAgent} />
+                <NeedsYouRow key={`${hostKey(run)}:${needsYouRowKey(run.id, gate.id)}`} allRuns={runs} theme={theme} run={run} gate={gate} first={index === 0} workspace={names.get(run.workspaceId) ?? run.workspaceId} hostLabel={hostOf(run)?.label ?? props.host.label} showHost={showHost} compact={layout.compact} onOpenWorkspace={onOpenWorkspace} onOpenAgent={onOpenAgent} />
               ))}
             </View>
           </Raised>
@@ -678,18 +763,19 @@ export function PlaybooksScreen(props: PluginScreenProps & { store: OverviewStor
             <SectionTitle theme={theme} icon="Clock" iconColor={theme.colors.foregroundMuted} title={t("cards.section.waiting")} count={waiting.length} description={t("cards.section.waitingHint")} />
             <View style={{ borderRadius: 10, borderWidth: 1, borderColor: theme.colors.border, backgroundColor: theme.colors.surface1 }}>
               {waiting.map(({ run, gate }, index) => (
-                <WaitingRow key={needsYouRowKey(run.id, gate.id)} theme={theme} run={run} gate={gate} first={index === 0} workspace={names.get(run.workspaceId) ?? run.workspaceId} hostLabel={props.host.label} compact={layout.compact} onOpenWorkspace={onOpenWorkspace} onOpenAgent={onOpenAgent} />
+                <WaitingRow key={`${hostKey(run)}:${needsYouRowKey(run.id, gate.id)}`} theme={theme} run={run} gate={gate} first={index === 0} workspace={names.get(run.workspaceId) ?? run.workspaceId} hostLabel={hostOf(run)?.label ?? props.host.label} showHost={showHost} compact={layout.compact} onOpenWorkspace={onOpenWorkspace} onOpenAgent={onOpenAgent} />
               ))}
             </View>
           </Raised>
         ) : null}
 
-        {deferred.length > 0 ? <DeferredLaunchRows theme={theme} launches={deferred} /> : null}
+        {deferred.length > 0 ? <DeferredLaunchRows theme={theme} launches={deferred} showHost={showHost} /> : null}
 
         {reservations.length > 0 ? (
           <LaunchReservations
             theme={theme}
             launches={reservations}
+            showHost={showHost}
             onOpenWorkspace={onOpenWorkspace}
             onOpenAgent={onOpenAgent}
           />
@@ -723,10 +809,11 @@ export function PlaybooksScreen(props: PluginScreenProps & { store: OverviewStor
                           compact={layout.compact}
                           runs={group.runs}
                           pipeline={group.pipeline}
-                          allRuns={overview.runs ?? []}
+                          allRuns={allRuns}
                           expanded={expanded}
                           onToggle={toggleExpanded}
                           names={names}
+                          showHost={showHost}
                           onOpenWorkspace={onOpenWorkspace}
                           onOpenAgent={onOpenAgent}
                         />
@@ -743,19 +830,20 @@ export function PlaybooksScreen(props: PluginScreenProps & { store: OverviewStor
             compact={layout.compact}
             runs={group.runs}
             pipeline={group.pipeline}
-            allRuns={overview.runs ?? []}
+            allRuns={allRuns}
             expanded={expanded}
             onToggle={toggleExpanded}
             names={names}
+            showHost={showHost}
             onOpenWorkspace={onOpenWorkspace}
             onOpenAgent={onOpenAgent}
           />
         ))}
 
-        {overview.runs && groups.length === 0 && deferred.length === 0 ? (
+        {loaded && groups.length === 0 && deferred.length === 0 ? (
           <View style={{ alignItems: "center", gap: 8, paddingVertical: 32 }}>
             <Icon name="Workflow" size={28} color={theme.colors.foregroundMuted} />
-            {overview.runs.length === 0 ? (
+            {allRuns.length === 0 ? (
               <>
                 <Text style={{ color: theme.colors.foreground, fontSize: 15, fontWeight: "600", textAlign: "center" }}>{t("cards.empty.noRuns")}</Text>
                 <Text style={{ color: theme.colors.foregroundMuted, fontSize: 13, textAlign: "center", maxWidth: 340 }}>
@@ -799,6 +887,7 @@ export function PlaybooksScreen(props: PluginScreenProps & { store: OverviewStor
         />
       ) : null}
     </View>
+    </HostRefreshContext.Provider>
     </StoreContext.Provider>
   );
 }
@@ -951,6 +1040,68 @@ function Chip(props: { theme: Theme; label: string; selected: boolean; onPress()
   );
 }
 
+/** Which hosts the Runs view covers: every configured host by default, or the checked ones. */
+function HostMenu(props: {
+  theme: Theme;
+  hosts: readonly { serverId: string; label: string; status: string }[];
+  selected: readonly string[];
+  onToggle(serverId: string): void;
+  onAll(): void;
+}) {
+  const { theme } = props;
+  const { t } = useTranslation(messages);
+  const [open, setOpen] = useState(false);
+  const all = props.hosts.length > 0 && props.hosts.every((host) => props.selected.includes(host.serverId));
+  return (
+    <View style={{ position: "relative" }}>
+      <Chip
+        theme={theme}
+        label={all ? t("cards.host.all") : t("cards.host.chip", { selected: props.selected.length, total: props.hosts.length })}
+        icon="Monitor"
+        selected={!all}
+        onPress={() => setOpen(!open)}
+      />
+      {open ? (
+        <View
+          accessibilityRole="menu"
+          style={{ position: "absolute", top: 32, left: 0, zIndex: 100, minWidth: 240, padding: 4, borderRadius: 10, borderWidth: 1, borderColor: theme.colors.border, backgroundColor: theme.colors.surface2, elevation: 6 }}
+        >
+          <Text style={{ color: theme.colors.foregroundMuted, fontSize: 11, fontWeight: "600", paddingHorizontal: 10, paddingVertical: 6 }}>{t("cards.host.title")}</Text>
+          <Pressable
+            accessibilityRole="menuitem"
+            accessibilityState={{ checked: all }}
+            accessibilityLabel={t("cards.host.all")}
+            onPress={() => props.onAll()}
+            style={{ flexDirection: "row", alignItems: "center", gap: 8, paddingHorizontal: 10, paddingVertical: 7, borderRadius: 6 }}
+          >
+            <View style={{ width: 14 }}>{all ? <Icon name="Check" size={13} color={theme.colors.accent} /> : null}</View>
+            <Text style={{ flex: 1, color: theme.colors.foreground, fontSize: 13 }}>{t("cards.host.all")}</Text>
+          </Pressable>
+          {props.hosts.map((host) => {
+            const checked = props.selected.includes(host.serverId);
+            const online = host.status === "online";
+            return (
+              <Pressable
+                key={host.serverId}
+                accessibilityRole="menuitem"
+                accessibilityState={{ checked }}
+                accessibilityLabel={t("cards.host.toggle", { host: host.label })}
+                onPress={() => props.onToggle(host.serverId)}
+                style={{ flexDirection: "row", alignItems: "center", gap: 8, paddingHorizontal: 10, paddingVertical: 7, borderRadius: 6 }}
+              >
+                <View style={{ width: 14 }}>{checked ? <Icon name="Check" size={13} color={theme.colors.accent} /> : null}</View>
+                <View style={{ width: 7, height: 7, borderRadius: 4, backgroundColor: online ? theme.colors.statusSuccess : theme.colors.foregroundMuted }} />
+                <Text numberOfLines={1} style={{ flex: 1, color: theme.colors.foreground, fontSize: 13 }}>{host.label}</Text>
+                {!online ? <Text style={{ color: theme.colors.foregroundMuted, fontSize: 11 }}>{t("cards.host.offline")}</Text> : null}
+              </Pressable>
+            );
+          })}
+        </View>
+      ) : null}
+    </View>
+  );
+}
+
 function SectionTitle(props: { theme: Theme; title: string; count?: number; icon?: string; iconColor?: string; description?: string; extra?: string; extraColor?: string }) {
   const { theme } = props;
   return (
@@ -979,9 +1130,10 @@ function NeedsYouRow(props: {
   first: boolean;
   workspace: string;
   hostLabel: string;
+  showHost: boolean;
   compact: boolean;
-  onOpenWorkspace?: (workspaceId: string) => void;
-  onOpenAgent?: (agentId: string) => void;
+  onOpenWorkspace?: (workspaceId: string, host?: HostRef) => void;
+  onOpenAgent?: (agentId: string, host?: HostRef) => void;
 }) {
   const { theme, run, gate } = props;
   const { t } = useTranslation(messages);
@@ -1004,7 +1156,7 @@ function NeedsYouRow(props: {
             {summary} <Text style={{ color: theme.colors.foregroundMuted, fontSize: 11 }}>{shortId(run)}</Text>
           </Text>
           <Text numberOfLines={1} style={{ color: theme.colors.foregroundMuted, fontSize: 11 }}>
-            {run.playbook.title} › {stepTitleOf(run.playbook, gate.stepId)} · {props.workspace} · {runTitle(t, run)}
+            {run.playbook.title} › {stepTitleOf(run.playbook, gate.stepId)} · {props.workspace} · {runTitle(t, run)}{props.showHost ? ` · ${props.hostLabel}` : ""}
           </Text>
         </View>
         {props.compact ? null : <Text style={{ color: theme.colors.foregroundMuted, fontSize: 11 }}>{ago(t, gate.requestedAt)}</Text>}
@@ -1044,9 +1196,10 @@ function WaitingRow(props: {
   first: boolean;
   workspace: string;
   hostLabel: string;
+  showHost: boolean;
   compact: boolean;
-  onOpenWorkspace?: (workspaceId: string) => void;
-  onOpenAgent?: (agentId: string) => void;
+  onOpenWorkspace?: (workspaceId: string, host?: HostRef) => void;
+  onOpenAgent?: (agentId: string, host?: HostRef) => void;
 }) {
   const { theme, run, gate } = props;
   const { t } = useTranslation(messages);
@@ -1061,7 +1214,7 @@ function WaitingRow(props: {
             {summary} <Text style={{ color: theme.colors.foregroundMuted, fontSize: 11 }}>{shortId(run)}</Text>
           </Text>
           <Text numberOfLines={1} style={{ color: theme.colors.foregroundMuted, fontSize: 11 }}>
-            {run.playbook.title} › {stepTitleOf(run.playbook, gate.stepId)} · {props.workspace} · {runTitle(t, run)}
+            {run.playbook.title} › {stepTitleOf(run.playbook, gate.stepId)} · {props.workspace} · {runTitle(t, run)}{props.showHost ? ` · ${props.hostLabel}` : ""}
           </Text>
           <WaitingInfo theme={theme} gate={gate} />
         </View>
@@ -1231,21 +1384,26 @@ function ProjectHeader(props: { theme: Theme; label: string; counts: ProjectCoun
   );
 }
 
-function DeferredLaunchRows({ theme, launches }: {
+function DeferredLaunchRows({ theme, launches, showHost }: {
   theme: Theme;
-  launches: NonNullable<ReturnType<typeof useOverview>["launches"]>;
+  launches: HostedLaunch[];
+  showHost: boolean;
 }) {
   const { t } = useTranslation(messages);
-  const dismiss = useRpc(dismissLaunchRpc);
+  const dismiss = useHostedRpc(dismissLaunchRpc);
   const refresh = useStoreRefresh();
   const toast = useToast();
 
   return (
     <View style={{ borderWidth: 1, borderColor: theme.colors.border, borderRadius: 8 }}>
-      {launches.map(({ runId, playbook, deferred, blockers }, index) => (
-        <View key={runId} style={{ flexDirection: "row", alignItems: "flex-start", gap: 12, padding: 12, borderTopWidth: index ? 1 : 0, borderColor: theme.colors.border }}>
+      {launches.map((launch, index) => {
+        const { runId, playbook, deferred, blockers } = launch;
+        const via = viaOfLaunch(launch);
+        const hostLabel = hostOf(launch)?.label;
+        return (
+        <View key={hostKey(launch, runId)} style={{ flexDirection: "row", alignItems: "flex-start", gap: 12, padding: 12, borderTopWidth: index ? 1 : 0, borderColor: theme.colors.border }}>
           <View style={{ flex: 1, gap: 4 }}>
-            <Text style={{ color: theme.colors.foreground, fontWeight: "600" }}>{playbook}</Text>
+            <Text style={{ color: theme.colors.foreground, fontWeight: "600" }}>{playbook}{showHost && hostLabel ? ` · ${hostLabel}` : ""}</Text>
             <Text selectable style={{ color: theme.colors.foregroundMuted }}>
               {deferred === "blocked" ? t("cards.launch.blocked") : t("cards.launch.deferred")} · {runId}
             </Text>
@@ -1253,25 +1411,29 @@ function DeferredLaunchRows({ theme, launches }: {
               <Text key={index} selectable style={{ color: theme.colors.foregroundMuted }}>{ref} · {detail}</Text>
             ))}
           </View>
-          <Button theme={theme} label={t("cards.launch.dismiss")} onPress={() => {
-            void dismiss({ runId }).then(refresh)
-              .catch((error: unknown) => toast.error(error instanceof Error ? error.message : String(error)));
-          }} />
+          {!via || launch.workspaceId ? (
+            <Button theme={theme} label={t("cards.launch.dismiss")} onPress={() => {
+              void dismiss({ runId }, via).then(refresh)
+                .catch((error: unknown) => toast.error(error instanceof Error ? error.message : String(error)));
+            }} />
+          ) : null}
         </View>
-      ))}
+        );
+      })}
     </View>
   );
 }
 
-function LaunchReservations({ theme, launches, onOpenWorkspace, onOpenAgent }: {
+function LaunchReservations({ theme, launches, showHost, onOpenWorkspace, onOpenAgent }: {
   theme: Theme;
-  launches: NonNullable<ReturnType<typeof useOverview>["launches"]>;
-  onOpenWorkspace?: (workspaceId: string) => void;
-  onOpenAgent?: (agentId: string) => void;
+  launches: HostedLaunch[];
+  showHost: boolean;
+  onOpenWorkspace?: (workspaceId: string, host?: HostRef) => void;
+  onOpenAgent?: (agentId: string, host?: HostRef) => void;
 }) {
   const { t } = useTranslation(messages);
   const toast = useToast();
-  const dismiss = useRpc(dismissLaunchRpc);
+  const dismiss = useHostedRpc(dismissLaunchRpc);
   const refresh = useStoreRefresh();
   const [open, setOpen] = useState(false);
   const title = t("cards.launch.reservations", { count: launches.length });
@@ -1305,9 +1467,13 @@ function LaunchReservations({ theme, launches, onOpenWorkspace, onOpenAgent }: {
               <Text role="columnheader" style={[heading, statusColumn]}>{t("cards.launch.status")}</Text>
               <Text role="columnheader" style={[heading, actionsColumn]}>{t("cards.launch.actions")}</Text>
             </View>
-            {launches.map(({ runId, playbook, error, waiting, workspaceId, managerAgentId, dismissible }) => (
-              <View role="row" key={runId} style={{ ...row, borderTopWidth: 1, borderTopColor: theme.colors.border }}>
-                <Text role="cell" style={[body, playbookColumn]}>{playbook}</Text>
+            {launches.map((launch) => {
+              const { runId, playbook, error, waiting, workspaceId, managerAgentId, dismissible } = launch;
+              const via = viaOfLaunch(launch);
+              const hostLabel = hostOf(launch)?.label;
+              return (
+              <View role="row" key={hostKey(launch, runId)} style={{ ...row, borderTopWidth: 1, borderTopColor: theme.colors.border }}>
+                <Text role="cell" style={[body, playbookColumn]}>{playbook}{showHost && hostLabel ? ` · ${hostLabel}` : ""}</Text>
                 <Text role="cell" selectable style={[body, idColumn]}>{runId}</Text>
                 <Text role="cell" selectable style={[body, statusColumn, { color: error ? semanticColor(theme, "failed") : theme.colors.foregroundMuted }]}>
                   {error ?? t(waiting ? "cards.launch.permission" : "cards.launch.starting")}
@@ -1320,20 +1486,21 @@ function LaunchReservations({ theme, launches, onOpenWorkspace, onOpenAgent }: {
                     );
                   }} />
                   {workspaceId && onOpenWorkspace ? (
-                    <Button theme={theme} label={t("cards.launch.openWorkspace")} onPress={() => onOpenWorkspace(workspaceId)} />
+                    <Button theme={theme} label={t("cards.launch.openWorkspace")} onPress={() => onOpenWorkspace(workspaceId, hostOf(launch))} />
                   ) : null}
-                  {dismissible ? (
+                  {dismissible && (!via || workspaceId) ? (
                     <Button theme={theme} label={t("cards.launch.dismiss")} onPress={() => {
-                      void dismiss({ runId }).then(refresh)
+                      void dismiss({ runId }, via).then(refresh)
                         .catch((error: unknown) => toast.error(error instanceof Error ? error.message : String(error)));
                     }} />
                   ) : null}
                   {managerAgentId && onOpenAgent ? (
-                    <Button theme={theme} label={t("cards.launch.openManager")} onPress={() => onOpenAgent(managerAgentId)} />
+                    <Button theme={theme} label={t("cards.launch.openManager")} onPress={() => onOpenAgent(managerAgentId, hostOf(launch))} />
                   ) : null}
                 </View>
               </View>
-            ))}
+              );
+            })}
           </View>
         </ScrollView>
       ) : null}
@@ -1354,8 +1521,9 @@ function PlaybookGroup(props: {
   expanded: Expanded;
   onToggle(kind: keyof Expanded, key: string): void;
   names: Map<string, string>;
-  onOpenWorkspace?: (workspaceId: string) => void;
-  onOpenAgent?: (agentId: string) => void;
+  showHost: boolean;
+  onOpenWorkspace?: (workspaceId: string, host?: HostRef) => void;
+  onOpenAgent?: (agentId: string, host?: HostRef) => void;
 }) {
   const { t, locale } = useTranslation(messages);
   const [sort, setSort] = useState<SortKey>("updated");
@@ -1434,12 +1602,13 @@ function PlaybookGroup(props: {
         </View>
         {runs.map((run, index) => (
           <RunRow
-            key={run.id}
+            key={hostKey(run)}
             theme={theme}
             run={run}
             first={index === 0}
             compact={compact}
             workspace={props.names.get(run.workspaceId) ?? run.workspaceId}
+            showHost={props.showHost}
             runs={runsById}
             openBlocks={openBlocks}
             onToggleBlock={toggleBlock}
@@ -1589,13 +1758,14 @@ function RunRow(props: {
   first: boolean;
   compact: boolean;
   workspace: string;
+  showHost: boolean;
   /** Every run, to draw the lanes of a fan-out from its children's own progress. */
   runs: Map<string, RunSummary>;
   /** The playbook's unfolded blocks: the others are one column each. */
   openBlocks: ReadonlySet<string>;
   onToggleBlock(id: string): void;
-  onOpenWorkspace?: (workspaceId: string) => void;
-  onOpenAgent?: (agentId: string) => void;
+  onOpenWorkspace?: (workspaceId: string, host?: HostRef) => void;
+  onOpenAgent?: (agentId: string, host?: HostRef) => void;
 }) {
   const { theme, run, compact } = props;
   const toast = useToast();
@@ -1615,12 +1785,12 @@ function RunRow(props: {
   // The line is drawn on the folded columns: a folded block holds the marks of the steps inside it.
   const doneColumn = shape.columns.length;
   const { color, position, marks } = runLine(theme, state.tone, shape.columnOfStep, doneColumn, state.position, state.marks);
-  const markSeen = useRpc(markRunSeenRpc);
+  const markSeen = useHostedRpc(markRunSeenRpc);
   const refresh = useStoreRefresh();
   /** Opening a finished run from here marks it seen: a green done run turns grey. */
   const opened = () => {
     if (isActive(run) || run.seenAt) return;
-    void markSeen({ runId: run.id })
+    void markSeen({ runId: run.id }, viaOfRun(run))
       .then(refresh)
       .catch((error: unknown) => console.error("[playbooks] mark seen failed", error));
   };
@@ -1628,7 +1798,7 @@ function RunRow(props: {
   const openWorkspace = props.onOpenWorkspace && run.workspaceId
     ? () => {
         opened();
-        props.onOpenWorkspace!(run.workspaceId);
+        props.onOpenWorkspace!(run.workspaceId, hostOf(run));
       }
     : undefined;
   const title = (
@@ -1673,6 +1843,7 @@ function RunRow(props: {
           · <Text style={{ color: state.tone === "seen" ? theme.colors.foregroundMuted : color }}>{state.status}</Text> ·{" "}
           {ago(t, run.updatedAt)}
           {props.workspace ? ` · ${props.workspace}` : ""}
+          {props.showHost ? ` · ${hostOf(run)?.label ?? ""}` : ""}
           {run.parent ? ` · ${t("cards.run.item", { key: run.parent.key, parent: run.parent.runId.replace(/^run_/, "") })}` : ""}
         </Text>
         <RunScriptProgress theme={theme} run={run} />
@@ -1689,7 +1860,7 @@ function RunRow(props: {
         props.onOpenAgent && run.managerAgentId
           ? (agentId) => {
               opened();
-              props.onOpenAgent!(agentId);
+              props.onOpenAgent!(agentId, hostOf(run));
             }
           : undefined
       }
@@ -1787,7 +1958,7 @@ function FanoutLanes(props: {
   fanout: RunSummary["fanouts"][string];
   compact: boolean;
   runs: Map<string, RunSummary>;
-  onOpenWorkspace?: ((workspaceId: string) => void) | undefined;
+  onOpenWorkspace?: ((workspaceId: string, host?: HostRef) => void) | undefined;
 }) {
   const { theme, fanout } = props;
   const { t } = useTranslation(messages);
@@ -1819,7 +1990,7 @@ function FanoutLanes(props: {
   );
 }
 
-function PastPass(props: { theme: Theme; pass: RunSummary["fanouts"][string]["past"][number]; compact: boolean; runs: Map<string, RunSummary>; onOpenWorkspace?: ((workspaceId: string) => void) | undefined }) {
+function PastPass(props: { theme: Theme; pass: RunSummary["fanouts"][string]["past"][number]; compact: boolean; runs: Map<string, RunSummary>; onOpenWorkspace?: ((workspaceId: string, host?: HostRef) => void) | undefined }) {
   const { t } = useTranslation(messages);
   const [open, setOpen] = useState(false);
   return (
@@ -1833,7 +2004,7 @@ function PastPass(props: { theme: Theme; pass: RunSummary["fanouts"][string]["pa
   );
 }
 
-function Lanes(props: { theme: Theme; children: FanoutChildInfo[]; compact: boolean; runs: Map<string, RunSummary>; onOpenWorkspace?: ((workspaceId: string) => void) | undefined }) {
+function Lanes(props: { theme: Theme; children: FanoutChildInfo[]; compact: boolean; runs: Map<string, RunSummary>; onOpenWorkspace?: ((workspaceId: string, host?: HostRef) => void) | undefined }) {
   const { t } = useTranslation(messages);
   const [all, setAll] = useState(false);
   const needsYou = (child: FanoutChildInfo) => (child.runId ? (props.runs.get(child.runId)?.gates.filter(waitsForHuman).length ?? 0) > 0 : false);
@@ -1857,7 +2028,7 @@ function Lanes(props: { theme: Theme; children: FanoutChildInfo[]; compact: bool
 }
 
 /** One child run: key, its own progress line, status, and a marker when a human is needed. */
-function Lane(props: { theme: Theme; child: FanoutChildInfo; compact: boolean; run: RunSummary | undefined; onOpenWorkspace?: ((workspaceId: string) => void) | undefined }) {
+function Lane(props: { theme: Theme; child: FanoutChildInfo; compact: boolean; run: RunSummary | undefined; onOpenWorkspace?: ((workspaceId: string, host?: HostRef) => void) | undefined }) {
   const { theme, child, run } = props;
   const { t, locale } = useTranslation(messages);
   const runState = run ? progress(t, locale, run) : null;
@@ -1867,7 +2038,7 @@ function Lane(props: { theme: Theme; child: FanoutChildInfo; compact: boolean; r
   const gates = run?.gates.filter(waitsForHuman).length ?? 0;
   const recordFinal = child.status === "completed" || child.status === "failed" || child.status === "canceled" || child.status === "not_started";
   const status = runState && !recordFinal ? runState.status : child.error && child.status === "not_started" ? t("cards.lane.notStarted", { error: child.error }) : t(`cards.lane.status.${child.status}`);
-  const open = run && props.onOpenWorkspace ? () => props.onOpenWorkspace!(run.workspaceId) : undefined;
+  const open = run && props.onOpenWorkspace ? () => props.onOpenWorkspace!(run.workspaceId, hostOf(run)) : undefined;
   const columns = run ? mainSteps(run).length + 1 : 0;
   const line = state && run ? <ProgressLine theme={theme} total={columns} position={state.position} marks={state.marks} color={color} moving={isMoving(state.tone)} /> : null;
   const marker = gates > 0 ? (
@@ -1879,7 +2050,7 @@ function Lane(props: { theme: Theme; child: FanoutChildInfo; compact: boolean; r
   const [history, setHistory] = useState(false);
   const refresh = useStoreRefresh();
   const restarts = child.previous.length;
-  const priority = run?.quotaPriority && isActive(run) ? <RunPriorityMenu theme={theme} runId={run.id} view={run.quotaPriority} onChanged={refresh} /> : run?.quotaExempt && isActive(run) ? <RunExemptTag theme={theme} /> : null;
+  const priority = run?.quotaPriority && isActive(run) ? <RunPriorityMenu theme={theme} runId={run.id} view={run.quotaPriority} via={viaOfRun(run)} onChanged={refresh} /> : run?.quotaExempt && isActive(run) ? <RunExemptTag theme={theme} /> : null;
   return (
     <Raised style={{ gap: 2 }}>
     <Pressable
@@ -1929,11 +2100,11 @@ function RunActions(props: {
   run: RunSummary;
   workspace: string;
   compact: boolean;
-  onOpenAgent?: (agentId: string) => void;
-  onOpenWorkspace?: (workspaceId: string) => void;
+  onOpenAgent?: (agentId: string, host?: HostRef) => void;
+  onOpenWorkspace?: (workspaceId: string, host?: HostRef) => void;
 }) {
   const { theme, run } = props;
-  const archive = useRpc(archiveRunRpc);
+  const archive = useHostedRpc(archiveRunRpc);
   const { t } = useTranslation(messages);
   const refresh = useStoreRefresh();
   const toast = useToast();
@@ -1941,12 +2112,12 @@ function RunActions(props: {
   const archivable = isTerminal(run.status) && !isActive(run);
   return (
     <View style={{ width: props.compact ? undefined : ACTIONS_WIDTH, flexDirection: "row", justifyContent: "flex-end", alignItems: "center", gap: 10 }}>
-      {run.quotaPriority && isActive(run) ? <RunPriorityMenu theme={theme} runId={run.id} view={run.quotaPriority} onChanged={refresh} /> : run.quotaExempt && isActive(run) ? <RunExemptTag theme={theme} /> : null}
+      {run.quotaPriority && isActive(run) ? <RunPriorityMenu theme={theme} runId={run.id} view={run.quotaPriority} via={viaOfRun(run)} onChanged={refresh} /> : run.quotaExempt && isActive(run) ? <RunExemptTag theme={theme} /> : null}
       {props.onOpenAgent && run.managerAgentId ? (
-        <IconButton theme={theme} icon="Bot" label={t("cards.actions.openManager", { id: shortId(run) })} onPress={() => props.onOpenAgent!(run.managerAgentId)} />
+        <IconButton theme={theme} icon="Bot" label={t("cards.actions.openManager", { id: shortId(run) })} onPress={() => props.onOpenAgent!(run.managerAgentId, hostOf(run))} />
       ) : null}
       {props.onOpenWorkspace ? (
-        <IconButton theme={theme} icon="SquareArrowOutUpRight" label={t("cards.actions.openWorkspace", { name: props.workspace })} onPress={() => props.onOpenWorkspace!(run.workspaceId)} />
+        <IconButton theme={theme} icon="SquareArrowOutUpRight" label={t("cards.actions.openWorkspace", { name: props.workspace })} onPress={() => props.onOpenWorkspace!(run.workspaceId, hostOf(run))} />
       ) : null}
       {archivable ? (
         <IconButton
@@ -1955,7 +2126,7 @@ function RunActions(props: {
           label={t("cards.actions.archive", { id: shortId(run) })}
           hint={t("cards.actions.archiveHint")}
           onPress={() =>
-            void archive({ runId: run.id })
+            void archive({ runId: run.id }, viaOfRun(run))
               .then(refresh)
               .catch((error: unknown) => toast.error(error instanceof Error ? error.message : String(error)))
           }
