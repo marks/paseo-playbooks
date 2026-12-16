@@ -104,7 +104,7 @@ describe("host bridge publisher", () => {
 describe("host bridge commands", () => {
   async function bridgeWithCommand(command: unknown, method = "gates.decide", requestedAt = new Date().toISOString()) {
     const commandKey = `${HOST_BRIDGE_COMMAND_PREFIX}op1`;
-    const fake = fakePaseo({ ws1: { [commandKey]: command ?? { v: 1, id: "op1", method, input: { runId: "run_a" }, requestedAt } } });
+    const fake = fakePaseo({ ws1: { [commandKey]: command ?? { v: 1, id: "op1", source: "paseo-playbooks", method, input: { runId: "run_a" }, requestedAt } } });
     const invoke = vi.fn(async () => ({ alreadyDecided: false, decision: "approved" }));
     const bridge = new HostBridge({ snapshot: async () => ({ runs: [], launches: [] }), invoke });
     bridge.attach(fake.paseo);
@@ -143,8 +143,39 @@ describe("host bridge commands", () => {
     await bridge.dispose();
   });
 
+  it("ignores a command whose source is not the Playbooks plugin", async () => {
+    const fake = fakePaseo({ ws1: { [`${HOST_BRIDGE_COMMAND_PREFIX}op1`]: { v: 1, id: "op1", source: "other-plugin", method: "gates.decide", input: {}, requestedAt: new Date().toISOString() } } });
+    const invoke = vi.fn(async () => undefined);
+    const bridge = new HostBridge({ snapshot: async () => ({ runs: [], launches: [] }), invoke });
+    bridge.attach(fake.paseo);
+    await flush();
+    fake.snapshot([{ id: "ws1", metadata: fake.metadata.get("ws1") }]);
+    await flush();
+    expect(invoke).not.toHaveBeenCalled();
+    expect(fake.metadata.get("ws1")![`${HOST_BRIDGE_COMMAND_PREFIX}op1`]).toBeUndefined();
+    await bridge.dispose();
+  });
+
+  it("runs one command id only once within the TTL, even if the update repeats", async () => {
+    const key = `${HOST_BRIDGE_COMMAND_PREFIX}op1`;
+    const command = { v: 1, id: "op1", source: "paseo-playbooks", method: "gates.decide", input: { runId: "run_a" }, requestedAt: new Date().toISOString() };
+    const fake = fakePaseo({ ws1: { [key]: command } });
+    const invoke = vi.fn(async () => ({ decision: "approved" }));
+    const bridge = new HostBridge({ snapshot: async () => ({ runs: [], launches: [] }), invoke });
+    bridge.attach(fake.paseo);
+    await flush();
+    const workspace = () => ({ id: "ws1", metadata: { ...fake.metadata.get("ws1") } });
+    fake.snapshot([workspace()]);
+    await flush();
+    await flush();
+    fake.emit(workspace());
+    await flush();
+    expect(invoke).toHaveBeenCalledTimes(1);
+    await bridge.dispose();
+  });
+
   it("keeps a command's error in its result", async () => {
-    const fake = fakePaseo({ ws1: { [`${HOST_BRIDGE_COMMAND_PREFIX}op1`]: { v: 1, id: "op1", method: "gates.decide", input: {}, requestedAt: new Date().toISOString() } as HostBridgeCommand } });
+    const fake = fakePaseo({ ws1: { [`${HOST_BRIDGE_COMMAND_PREFIX}op1`]: { v: 1, id: "op1", source: "paseo-playbooks", method: "gates.decide", input: {}, requestedAt: new Date().toISOString() } as HostBridgeCommand } });
     const invoke = vi.fn(async () => { throw new Error("gate already decided"); });
     const bridge = new HostBridge({ snapshot: async () => ({ runs: [], launches: [] }), invoke });
     bridge.attach(fake.paseo);

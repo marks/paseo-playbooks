@@ -41,6 +41,8 @@ export type HostBridgeSnapshot = z.infer<typeof HostBridgeSnapshotSchema>;
 export const HostBridgeCommandSchema = z.object({
   v: z.literal(HOST_BRIDGE_VERSION),
   id: z.string().min(1).max(128),
+  /** Always the Playbooks plugin: keeps another plugin's metadata keys from masquerading as commands. */
+  source: z.literal("paseo-playbooks"),
   method: z.string().min(1),
   input: z.unknown(),
   requestedAt: z.string(),
@@ -61,24 +63,19 @@ export type HostBridgeResult = z.infer<typeof HostBridgeResultSchema>;
  * RPC methods a remote host accepts through the metadata command inbox. Only run/gate/launch
  * actions reachable from the Runs view: no settings, discovery or start-run methods.
  */
+/**
+ * Only the actions the multi-host Runs view actually sends. The workspace panel, step sheet and
+ * graph stay host-scoped, so their richer actions are deliberately not routable across hosts.
+ */
 export const HOST_BRIDGE_ACTIONS: ReadonlySet<string> = new Set([
   "gates.decide",
   "gates.defer",
   "gates.return",
-  "runs.cancel",
-  "runs.pause",
-  "runs.resume",
   "runs.archive",
   "runs.seen",
-  "runs.restart",
   "runs.set_priority",
   "runs.set_exempt",
-  "runs.recover_manager",
   "launches.dismiss",
-  "after.start",
-  "steps.retry",
-  "steps.nudge",
-  "steps.add_fanout_item",
 ]);
 
 /** A command older than this is expired and refused by its owner. */

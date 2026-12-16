@@ -1,4 +1,4 @@
-import { useTranslation } from "@getpaseo/plugin/client";
+import { useRpc, useTranslation } from "@getpaseo/plugin/client";
 import { useQuery } from "@tanstack/react-query";
 import { Fragment, useEffect, useState } from "react";
 import { Pressable, Text, View } from "react-native";
@@ -11,7 +11,6 @@ import { englishTr, type Tr } from "./tr";
 import type { Theme } from "./theme";
 import { runTone } from "./run-tabs";
 import { semanticColor } from "./semantic-colors";
-import { useHostedRpc } from "./host-bridge";
 import { viaOfRun, type HostRef } from "./peer-snapshot";
 
 /** What the stages need of a run: a summary or a whole run. */
@@ -43,10 +42,10 @@ export function openJobsLabel(pipeline: StageRun, t: Tr = englishTr): string {
 function AdmissionInfo(props: { theme: Theme; pipeline: StageRun; stage: Stage; waiting: number }) {
   const { theme, pipeline, stage } = props;
   const { t } = useTranslation(messages);
-  const fetchStatus = useHostedRpc(admissionStatusRpc);
+  const fetchStatus = useRpc(admissionStatusRpc);
   const query = useQuery({
-    queryKey: ["playbooks", "admission", pipeline.hostInfo?.serverId ?? "local", pipeline.id],
-    queryFn: () => fetchStatus({ runId: pipeline.id }, viaOfRun(pipeline)),
+    queryKey: ["playbooks", "admission", pipeline.id],
+    queryFn: () => fetchStatus({ runId: pipeline.id }),
     refetchInterval: props.waiting > 0 ? ADMISSION_POLL_MS : false,
   });
   const [now, setNow] = useState(() => Date.now());
@@ -126,6 +125,7 @@ export function Stages(props: { theme: Theme; pipeline: StageRun; runs: readonly
   const { theme, pipeline } = props;
   const { t } = useTranslation(messages);
   const stages = pipeline.playbook.singleton?.stages ?? [];
+  const remote = viaOfRun(pipeline) !== undefined;
   const batches = batchesOf(pipeline, props.runs);
   const [now, setNow] = useState(() => Date.now());
   const anyHeld = pipeline.jobs.some((job) => job.waiting.some((place) => place.held));
@@ -175,7 +175,7 @@ export function Stages(props: { theme: Theme; pipeline: StageRun; runs: readonly
                 ) : (
                   waiting.map((job) => <WaitingJob key={job.id} theme={theme} job={job} stage={stage.id} asked={pipeline.gates.some((gate) => gate.kind === "admission" && gate.jobId === job.id && gate.status === "pending")} now={now} />)
                 )}
-                {stage.admit ? <AdmissionInfo theme={theme} pipeline={pipeline} stage={stage} waiting={waiting.filter((job) => !job.waiting.find((place) => place.stage === stage.id)!.forced).length} /> : null}
+                {stage.admit && !remote ? <AdmissionInfo theme={theme} pipeline={pipeline} stage={stage} waiting={waiting.filter((job) => !job.waiting.find((place) => place.stage === stage.id)!.forced).length} /> : null}
               </View>
               <View style={{ gap: 2 }}>
                 <Text style={{ color: theme.colors.foregroundMuted, fontSize: 11 }}>{t("graph.stages.batch")}</Text>

@@ -90,7 +90,8 @@ export function usePeerHostOverviews(peers: readonly PeerHostSummary[], revision
         continue;
       }
       const workspaces = new Map<string, PeerWorkspace>();
-      const publish = () => {
+      let publishTimer: ReturnType<typeof setTimeout> | null = null;
+      const publishNow = () => {
         if (lifetime.signal.aborted) return;
         const overview = peerOverviewFromWorkspaces([...workspaces.values()], { serverId: peer.serverId, label: peer.label, online: true });
         update(peer.serverId, peer.label, true, {
@@ -101,6 +102,15 @@ export function usePeerHostOverviews(peers: readonly PeerHostSummary[], revision
           updatedAt: overview.updatedAt,
           error: null,
         });
+      };
+      // A burst of workspace updates (a fresh connection, the plugin's own snapshot writes) collapses into one read.
+      const publish = () => {
+        if (publishTimer) return;
+        publishTimer = setTimeout(() => {
+          publishTimer = null;
+          publishNow();
+        }, 150);
+        (publishTimer as unknown as { unref?: () => void }).unref?.();
       };
       update(peer.serverId, peer.label, true, { loading: true });
       let listing;
@@ -197,6 +207,7 @@ export async function invokeHostAction<I extends ZodType, O extends ZodType>(
       [commandKey]: JSON.parse(JSON.stringify({
         v: HOST_BRIDGE_VERSION,
         id: opId,
+        source: "paseo-playbooks",
         method: contract.name,
         input,
         requestedAt: new Date().toISOString(),

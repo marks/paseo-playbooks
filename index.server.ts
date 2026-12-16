@@ -233,10 +233,15 @@ export default function contribute(server: PluginServerContext) {
   });
   handle(dismissLaunchRpc, async ({ runId }) => {
     await runtime.dismissLaunch(runId);
+    bridge.requestPublish();
     return {};
   });
   handle(archiveRunRpc, async ({ runId }) => ({ archivedAt: await runtime.archiveRun(runId) }));
-  handle(startRun, (input) => runtime.startFromDialog(input));
+  handle(startRun, async (input) => {
+    const result = await runtime.startFromDialog(input);
+    bridge.requestPublish();
+    return result;
+  });
   /** The workspaces among these whose directory has playbooks. */
   const withPlaybooksOf = async (workspaceIds: string[]) => {
     const withPlaybooks: string[] = [];

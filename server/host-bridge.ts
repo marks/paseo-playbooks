@@ -30,7 +30,7 @@ export interface HostBridgeOptions {
 }
 
 const PUBLISH_DEBOUNCE_MS = 350;
-const PUBLISH_INTERVAL_MS = 10_000;
+const PUBLISH_INTERVAL_MS = 30_000;
 const LOG_THROTTLE_MS = 60_000;
 
 /** True if the run is still shown in the multi-host Runs view (it is not a finished run). */
@@ -49,7 +49,7 @@ export class HostBridge {
   private readonly now: () => string;
   private readonly written = new Map<string, string>();
   private readonly lastFailed = new Map<string, number>();
-  private readonly processed = new Set<string>();
+  private readonly processed = new Map<string, number>();
   private readonly processing = new Set<string>();
   private readonly knownWorkspaces = new Set<string>();
   private publishTimer: ReturnType<typeof setTimeout> | null = null;
@@ -118,14 +118,17 @@ export class HostBridge {
         if (anchor) groups.set(anchor, []);
       }
       const desired = new Map<string, string>();
+      const bodies = new Map<string, { v: 1; runs: RunSummary[]; launches: HostBridgeLaunchInput[] }>();
       for (const [workspaceId, workspaceRuns] of groups) {
-        const data = JSON.stringify({ v: HOST_BRIDGE_VERSION, runs: workspaceRuns, launches });
-        desired.set(workspaceId, data);
+        const body = { v: 1 as const, runs: workspaceRuns, launches };
+        bodies.set(workspaceId, body);
+        desired.set(workspaceId, JSON.stringify(body));
       }
       // Write changed workspace snapshots; remove keys of workspaces no longer listed.
       for (const [workspaceId, data] of desired) {
         if (this.written.get(workspaceId) === data) continue;
-        const payload: HostBridgeSnapshot = HostBridgeSnapshotSchema.parse({ v: HOST_BRIDGE_VERSION, updatedAt: this.now(), runs: JSON.parse(data).runs, launches });
+        const body = bodies.get(workspaceId)!;
+        const payload: HostBridgeSnapshot = HostBridgeSnapshotSchema.parse({ ...body, updatedAt: this.now() });
         const ok = await this.write(paseo, workspaceId, { [HOST_BRIDGE_SNAPSHOT_KEY]: payload });
         if (ok) {
           this.written.set(workspaceId, data);
@@ -240,7 +243,7 @@ export class HostBridge {
       }
       if (!key.startsWith(HOST_BRIDGE_COMMAND_PREFIX)) continue;
       const opId = key.slice(HOST_BRIDGE_COMMAND_PREFIX.length);
-      if (!opId || this.processed.has(opId) || this.processing.has(opId)) continue;
+      if (!opId || this.processing.has(opId)) continue;
       const parsed = HostBridgeCommandSchema.safeParse(raw);
       if (!parsed.success) {
         void this.write(paseo, workspace.id, { [key]: null });
@@ -251,10 +254,11 @@ export class HostBridge {
         void this.write(paseo, workspace.id, { [key]: null });
         continue;
       }
-      this.processed.add(opId);
-      if (this.processed.size > 500) {
-        const first = this.processed.values().next().value;
-        if (first !== undefined) this.processed.delete(first);
+      const seenAt = this.processed.get(opId);
+      if (seenAt !== undefined && now - seenAt <= HOST_BRIDGE_COMMAND_TTL_MS) continue;
+      this.processed.set(opId, now);
+      if (this.processed.size > 1000) {
+        for (const [id, at] of this.processed) if (now - at > HOST_BRIDGE_COMMAND_TTL_MS) this.processed.delete(id);
       }
       const requested = Date.parse(command.requestedAt);
       if (!Number.isFinite(requested) || now - requested > HOST_BRIDGE_COMMAND_TTL_MS) {
