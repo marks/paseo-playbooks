@@ -29,7 +29,14 @@ export interface HostBridgeOptions {
   now?: () => string;
 }
 
+/**
+ * The plugin-only host bridge (ADR 2026-12-16-multi-host-playbooks-view): publish this host's hot
+ * Playbooks state into its own workspace metadata, and run whitelisted run/gate commands that other
+ * connected hosts write back into that metadata. The daemon API arrives with the first RPC or hook.
+ */
+
 const PUBLISH_DEBOUNCE_MS = 350;
+// Run changes publish on demand; the interval only catches launch transitions the store never sees.
 const PUBLISH_INTERVAL_MS = 30_000;
 const LOG_THROTTLE_MS = 60_000;
 
@@ -112,7 +119,7 @@ export class HostBridge {
       }
       // Launches with no run yet have no workspace of their own; they ride along every published
       // workspace snapshot and are deduplicated by the client. With no run workspace at all, a
-      // launch that names one gets a workspace-only snapshot so it is not lost.
+      // launch that names one (or any known workspace) gets a workspace-only snapshot so it is not lost.
       if (groups.size === 0 && launches.length > 0) {
         const anchor = launches.find((launch) => launch.workspaceId)?.workspaceId ?? this.knownWorkspaces.values().next().value;
         if (anchor) groups.set(anchor, []);

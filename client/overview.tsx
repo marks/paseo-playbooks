@@ -473,8 +473,8 @@ export function PlaybooksScreen(props: PluginScreenProps & { store: OverviewStor
     const kept = savedHosts.filter((id) => allHostIds.includes(id));
     return kept.length > 0 ? kept : allHostIds;
   }, [savedHosts, allHostIds]);
-  const selectedHostKey = selectedHostIds.join("\n");
-  const selectedSet = useMemo(() => new Set(selectedHostIds), [selectedHostKey]); // eslint-disable-line react-hooks/exhaustive-deps
+  const selectedHostsKey = JSON.stringify(selectedHostIds);
+  const selectedSet = useMemo(() => new Set(selectedHostIds), [selectedHostsKey]); // eslint-disable-line react-hooks/exhaustive-deps
   const saveHosts = (next: string[]) => {
     setPickedHosts(next);
     if (hostSettings.status === "ready") void hostSettings.save({ ...hostSettings.values, hosts: next }, hostSettings.revision);
@@ -488,7 +488,7 @@ export function PlaybooksScreen(props: PluginScreenProps & { store: OverviewStor
   const includeActive = selectedSet.has(props.host.id);
   const peerHosts = useMemo(
     () => hostChoices.filter((host) => host.serverId !== props.host.id && selectedSet.has(host.serverId)),
-    [hostChoices, props.host.id, selectedHostKey], // eslint-disable-line react-hooks/exhaustive-deps
+    [hostChoices, props.host.id, selectedHostsKey], // eslint-disable-line react-hooks/exhaustive-deps
   );
   const { byHost: peerStateById, refresh: refreshPeers } = usePeerHostOverviews(peerHosts, refreshTick);
   const localHost: HostRef = useMemo(() => ({ serverId: null, label: props.host.label, online: true }), [props.host.label]);

@@ -9,6 +9,7 @@ import {
   HOST_BRIDGE_VERSION,
   HostBridgeResultSchema,
 } from "../shared/host-bridge";
+import type { PaseoApi } from "@getpaseo/client";
 import { peerOverviewFromWorkspaces, type HostVia, type HostedLaunch, type HostedRun, type PeerWorkspace, type PeerWorkspaceInfo } from "./peer-snapshot";
 
 export interface PeerHostSummary {
@@ -29,10 +30,10 @@ export interface PeerHostState {
   updatedAt: string | null;
 }
 
-const EMPTY: PeerHostState[] = [];
 const COMMAND_POLL_MS = 300;
 
-function messageOf(error: unknown): string {
+/** The error text the peer host reports, for the problem line and command answers. */
+function errorText(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
@@ -49,7 +50,12 @@ function operationId(): string {
  * Reads the published Playbooks snapshots of other connected hosts through their native Paseo
  * workspace metadata. Keeps each host's last known state when it goes offline.
  */
-export function usePeerHostOverviews(peers: readonly PeerHostSummary[], revision = 0): { hosts: readonly PeerHostState[]; byHost: ReadonlyMap<string, PeerHostState>; refresh(): void } {
+/**
+ * Reads the published Playbooks snapshots of other connected hosts (see
+ * `docs/adrs/2026-12-16-multi-host-playbooks-view.md`) through each host's native Paseo workspace
+ * list. A host keeps its last known state while it is offline.
+ */
+export function usePeerHostOverviews(peers: readonly PeerHostSummary[], revision = 0): { byHost: ReadonlyMap<string, PeerHostState>; refresh(): void } {
   const [byHost, setByHost] = useState<Map<string, PeerHostState>>(() => new Map());
   const [localRevision, setLocalRevision] = useState(0);
   const key = peers.map((peer) => `${peer.serverId}:${peer.label}:${peer.status}`).join("|") + `|${revision}|${localRevision}`;
@@ -82,11 +88,11 @@ export function usePeerHostOverviews(peers: readonly PeerHostSummary[], revision
         update(peer.serverId, peer.label, false, { loading: false });
         continue;
       }
-      let api;
+      let api: PaseoApi;
       try {
         api = getPaseoClient(peer.serverId);
       } catch (error) {
-        update(peer.serverId, peer.label, false, { loading: false, error: messageOf(error) });
+        update(peer.serverId, peer.label, false, { loading: false, error: errorText(error) });
         continue;
       }
       const workspaces = new Map<string, PeerWorkspace>();
@@ -113,15 +119,21 @@ export function usePeerHostOverviews(peers: readonly PeerHostSummary[], revision
         (publishTimer as unknown as { unref?: () => void }).unref?.();
       };
       update(peer.serverId, peer.label, true, { loading: true });
-      let listing;
+      // The bridge snapshot is a workspace metadata key, which no workspace-list filter can select,
+      // so the whole host list is read (background workspaces included) and then re-scanned live.
+      let listing: ReturnType<PaseoApi["workspaces"]["list"]>;
       try {
         listing = api.workspaces.list({ filter: { includeBackground: true }, subscribe: {} });
       } catch (error) {
-        update(peer.serverId, peer.label, false, { loading: false, error: messageOf(error) });
+        update(peer.serverId, peer.label, false, { loading: false, error: errorText(error) });
         continue;
       }
       void listing
         .then(({ subscription, entries }) => {
+          if (!subscription) {
+            if (!lifetime.signal.aborted) update(peer.serverId, peer.label, true, { loading: false, error: "host does not support workspace subscriptions" });
+            return;
+          }
           if (lifetime.signal.aborted) return void subscription.release();
           for (const workspace of entries) workspaces.set(workspace.id, workspace as PeerWorkspace);
           publish();
@@ -141,7 +153,7 @@ export function usePeerHostOverviews(peers: readonly PeerHostSummary[], revision
               for (const workspace of page.entries) workspaces.set(workspace.id, workspace as PeerWorkspace);
               publish();
               if (page.pageInfo?.hasMore) void readRest(page.pageInfo.nextCursor).catch((error) => {
-                if (!lifetime.signal.aborted) update(peer.serverId, peer.label, true, { loading: false, error: messageOf(error) });
+                if (!lifetime.signal.aborted) update(peer.serverId, peer.label, true, { loading: false, error: errorText(error) });
               });
             },
             update: (message) => {
@@ -156,7 +168,7 @@ export function usePeerHostOverviews(peers: readonly PeerHostSummary[], revision
               }
             },
             error: (error) => {
-              if (!lifetime.signal.aborted) update(peer.serverId, peer.label, true, { loading: false, error: messageOf(error) });
+              if (!lifetime.signal.aborted) update(peer.serverId, peer.label, true, { loading: false, error: errorText(error) });
             },
           });
           cleanups.push(() => {
@@ -166,7 +178,7 @@ export function usePeerHostOverviews(peers: readonly PeerHostSummary[], revision
           return undefined;
         })
         .catch((error) => {
-          if (!lifetime.signal.aborted) update(peer.serverId, peer.label, peer.status === "online", { loading: false, error: messageOf(error) });
+          if (!lifetime.signal.aborted) update(peer.serverId, peer.label, peer.status === "online", { loading: false, error: errorText(error) });
         });
     }
     return () => {
@@ -178,11 +190,7 @@ export function usePeerHostOverviews(peers: readonly PeerHostSummary[], revision
   }, [key]);
 
   const refresh = useCallback(() => setLocalRevision((value) => value + 1), []);
-  return {
-    hosts: byHost.size === 0 ? EMPTY : [...byHost.values()],
-    byHost,
-    refresh,
-  };
+  return { byHost, refresh };
 }
 
 /**
@@ -199,7 +207,7 @@ export async function invokeHostAction<I extends ZodType, O extends ZodType>(
   const opId = operationId();
   const commandKey = `${HOST_BRIDGE_COMMAND_PREFIX}${opId}`;
   const resultKey = `${HOST_BRIDGE_RESULT_PREFIX}${opId}`;
-  let handle;
+  let handle: ReturnType<PaseoApi["workspaces"]["ref"]>;
   try {
     const api = getPaseoClient(via.serverId);
     handle = api.workspaces.ref(via.workspaceId);
@@ -214,7 +222,7 @@ export async function invokeHostAction<I extends ZodType, O extends ZodType>(
       })),
     });
   } catch (error) {
-    throw new Error(`Could not reach ${via.label}: ${messageOf(error)}`);
+    throw new Error(`Could not reach ${via.label}: ${errorText(error)}`);
   }
   const cleanup = (key: string) => {
     try {
@@ -223,10 +231,12 @@ export async function invokeHostAction<I extends ZodType, O extends ZodType>(
       // The host went away, or the connection was replaced: nothing to clean up.
     }
   };
+  // Poll the owning workspace for the result key. A workspace_refresh is heavier than ideal; a
+  // future version can resolve from the peer subscription this screen already holds instead.
   const deadline = Date.now() + HOST_BRIDGE_COMMAND_TIMEOUT_MS;
   while (Date.now() < deadline) {
     await delay(COMMAND_POLL_MS);
-    let current;
+    let current: Awaited<ReturnType<ReturnType<PaseoApi["workspaces"]["ref"]>["refresh"]>>;
     try {
       current = await handle.refresh();
     } catch {
@@ -249,7 +259,7 @@ export function useHostedRpc<I extends ZodType, O extends ZodType>(contract: Plu
   const local = useRpc(contract);
   return useCallback(
     async (input: Parameters<typeof local>[0], via?: HostVia): Promise<ZodOutput<O>> => {
-      if (!via) return local(input) as Promise<ZodOutput<O>>;
+      if (!via) return local(input);
       return invokeHostAction(via, contract, input);
     },
     [local, contract],

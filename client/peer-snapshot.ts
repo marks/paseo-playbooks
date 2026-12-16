@@ -1,3 +1,10 @@
+/**
+ * The host identity the Playbooks screen carries on merged runs and launches, and the pure
+ * extraction of another host's published bridge snapshots from native Paseo workspace metadata.
+ * `serverId` is null for the screen's own host, so its actions stay local RPCs instead of going
+ * through the metadata bridge (`client/host-bridge.ts`).
+ */
+
 import { HOST_BRIDGE_SNAPSHOT_KEY, HostBridgeSnapshotSchema, type HostBridgeLaunch } from "../shared/host-bridge";
 import type { RunSummary } from "../shared/types";
 
