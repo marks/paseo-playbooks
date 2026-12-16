@@ -15,12 +15,6 @@ export interface HostRef {
   online: boolean;
 }
 
-/** A host an action or navigation must be sent to; `serverId` is non-null only for another daemon. */
-export interface HostVia extends HostRef {
-  serverId: string;
-  workspaceId: string | null;
-}
-
 export type HostedRun = RunSummary & { hostInfo?: HostRef };
 export type HostedLaunch = HostBridgeLaunch & { hostInfo?: HostRef };
 
@@ -33,16 +27,9 @@ export function withHost<T extends object>(item: T, host: HostRef): T & { hostIn
   return { ...item, hostInfo: host };
 }
 
-export function viaOfRun(run: { workspaceId?: string | null }): HostVia | undefined {
-  const host = hostOf(run);
-  if (!host?.serverId) return undefined;
-  return { ...host, serverId: host.serverId, workspaceId: run.workspaceId ?? null };
-}
-
-export function viaOfLaunch(launch: HostBridgeLaunch): HostVia | undefined {
-  const host = hostOf(launch);
-  if (!host?.serverId) return undefined;
-  return { ...host, serverId: host.serverId, workspaceId: launch.workspaceId };
+/** True when the item belongs to another daemon: its mutations are not offered in this view. */
+export function isRemote(item: unknown): boolean {
+  return hostOf(item)?.serverId != null;
 }
 
 export function hostKey(item: unknown, id = (item as { id?: string } | null)?.id ?? ""): string {

@@ -1,4 +1,4 @@
-import { useTranslation } from "@getpaseo/plugin/client";
+import { useRpc, useTranslation } from "@getpaseo/plugin/client";
 import { TextInput, useToast } from "@getpaseo/plugin/client/ui";
 import { useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
@@ -10,8 +10,7 @@ import type { Gate, RunSummary } from "../shared/types";
 import { messages } from "./i18n";
 import type { Theme } from "./theme";
 import { semanticColor } from "./semantic-colors";
-import { useHostedRpc } from "./host-bridge";
-import { hostOf, viaOfRun } from "./peer-snapshot";
+import { hostOf } from "./peer-snapshot";
 
 type Kind = DeferDraft["kind"];
 const KINDS: { kind: Kind; label: "detail.defer.manual" | "detail.defer.date" | "detail.defer.runEnded" | "detail.defer.gateDecided" }[] = [
@@ -39,7 +38,7 @@ function Chip(props: { theme: Theme; label: string; on: boolean; onPress(): void
 export function DeferForm(props: { theme: Theme; run: RunSummary; gate: Gate; hostLabel: string; others: RunSummary[]; onDone(): void }) {
   const { theme, run, gate } = props;
   const { t } = useTranslation(messages);
-  const defer = useHostedRpc(deferGateRpc);
+  const defer = useRpc(deferGateRpc);
   const toast = useToast();
   const queryClient = useQueryClient();
   const [reason, setReason] = useState("");
@@ -59,7 +58,7 @@ export function DeferForm(props: { theme: Theme; run: RunSummary; gate: Gate; ho
     if (!request.ok) return toast.error(request.error);
     setBusy(true);
     try {
-      await defer({ runId: run.id, gateId: gate.id, reason: reason.trim(), condition: request.condition, remindAt: request.remindAt, hostLabel: props.hostLabel }, viaOfRun(run));
+      await defer({ runId: run.id, gateId: gate.id, reason: reason.trim(), condition: request.condition, remindAt: request.remindAt, hostLabel: props.hostLabel });
       toast.show(t("detail.defer.moved"), { variant: "success" });
       props.onDone();
       await queryClient.invalidateQueries({ queryKey: ["playbooks"] });
@@ -130,7 +129,7 @@ export function WaitingInfo(props: { theme: Theme; gate: Gate }) {
 export function BringBack(props: { theme: Theme; run: Pick<RunSummary, "id" | "workspaceId"> & { hostInfo?: { serverId: string | null; label: string; online: boolean } }; gate: Gate; hostLabel: string }) {
   const { theme } = props;
   const { t } = useTranslation(messages);
-  const back = useHostedRpc(returnGateRpc);
+  const back = useRpc(returnGateRpc);
   const toast = useToast();
   const queryClient = useQueryClient();
   const [busy, setBusy] = useState(false);
@@ -142,7 +141,7 @@ export function BringBack(props: { theme: Theme; run: Pick<RunSummary, "id" | "w
       onPress={async () => {
         setBusy(true);
         try {
-          await back({ runId: props.run.id, gateId: props.gate.id, hostLabel: props.hostLabel }, viaOfRun(props.run as RunSummary));
+          await back({ runId: props.run.id, gateId: props.gate.id, hostLabel: props.hostLabel });
           await queryClient.invalidateQueries({ queryKey: ["playbooks"] });
         } catch (error) {
           toast.error(error instanceof Error ? error.message : String(error));

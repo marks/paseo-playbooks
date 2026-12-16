@@ -1,16 +1,7 @@
-import { getPaseoClient, useRpc } from "@getpaseo/plugin/client";
-import type { PluginRpcContract } from "@getpaseo/plugin";
+import { getPaseoClient } from "@getpaseo/plugin/client";
 import { useCallback, useEffect, useState } from "react";
-import type { ZodType, output as ZodOutput } from "zod";
-import {
-  HOST_BRIDGE_COMMAND_PREFIX,
-  HOST_BRIDGE_COMMAND_TIMEOUT_MS,
-  HOST_BRIDGE_RESULT_PREFIX,
-  HOST_BRIDGE_VERSION,
-  HostBridgeResultSchema,
-} from "../shared/host-bridge";
 import type { PaseoApi } from "@getpaseo/client";
-import { peerOverviewFromWorkspaces, type HostVia, type HostedLaunch, type HostedRun, type PeerWorkspace, type PeerWorkspaceInfo } from "./peer-snapshot";
+import { peerOverviewFromWorkspaces, type HostedLaunch, type HostedRun, type PeerWorkspace, type PeerWorkspaceInfo } from "./peer-snapshot";
 
 export interface PeerHostSummary {
   serverId: string;
@@ -30,21 +21,11 @@ export interface PeerHostState {
   updatedAt: string | null;
 }
 
-const COMMAND_POLL_MS = 300;
 const PUBLISH_DEBOUNCE_MS = 150;
 
-/** The error text the peer host reports, for the problem line and command answers. */
+/** The error text the peer host reports, for the problem line. */
 function errorText(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
-}
-
-function delay(ms: number): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, ms));
-}
-
-function operationId(): string {
-  const random = Math.random().toString(36).slice(2, 12);
-  return `${Date.now().toString(36)}-${random}`;
 }
 
 /** How a hook folds the observer's changes into its per-host map: the fields that are not state. */
@@ -205,78 +186,4 @@ export function usePeerHostOverviews(peers: readonly PeerHostSummary[], revision
 
   const refresh = useCallback(() => setLocalRevision((value) => value + 1), []);
   return { byHost, refresh };
-}
-
-/**
- * Sends one action contract to another host through workspace metadata and waits for its answer.
- * The owning host's plugin server validates the method and input and runs its local handler.
- */
-export async function invokeHostAction<I extends ZodType, O extends ZodType>(
-  via: HostVia,
-  contract: PluginRpcContract<I, O>,
-  rawInput: unknown,
-  getClient: (serverId: string) => PaseoApi = getPaseoClient,
-): Promise<ZodOutput<O>> {
-  if (!via.workspaceId) throw new Error(`${via.label}: this action needs a workspace`);
-  const input = await contract.input.parseAsync(rawInput);
-  const opId = operationId();
-  const commandKey = `${HOST_BRIDGE_COMMAND_PREFIX}${opId}`;
-  const resultKey = `${HOST_BRIDGE_RESULT_PREFIX}${opId}`;
-  let handle: ReturnType<PaseoApi["workspaces"]["ref"]>;
-  try {
-    const api = getClient(via.serverId);
-    handle = api.workspaces.ref(via.workspaceId);
-    await handle.setMetadata({
-      [commandKey]: JSON.parse(JSON.stringify({
-        v: HOST_BRIDGE_VERSION,
-        id: opId,
-        source: "paseo-playbooks",
-        method: contract.name,
-        input,
-        requestedAt: new Date().toISOString(),
-      })),
-    });
-  } catch (error) {
-    throw new Error(`Could not reach ${via.label}: ${errorText(error)}`);
-  }
-  const cleanup = (key: string) => {
-    try {
-      void handle.setMetadata({ [key]: null }).catch(() => undefined);
-    } catch {
-      // The host went away, or the connection was replaced: nothing to clean up.
-    }
-  };
-  // Poll the owning workspace for the result key. A workspace_refresh is heavier than ideal; a
-  // future version can resolve from the peer subscription this screen already holds instead.
-  const deadline = Date.now() + HOST_BRIDGE_COMMAND_TIMEOUT_MS;
-  while (Date.now() < deadline) {
-    await delay(COMMAND_POLL_MS);
-    let current: Awaited<ReturnType<ReturnType<PaseoApi["workspaces"]["ref"]>["refresh"]>>;
-    try {
-      current = await handle.refresh();
-    } catch {
-      continue;
-    }
-    const raw = current?.metadata?.[resultKey];
-    if (raw == null) continue;
-    const parsed = HostBridgeResultSchema.safeParse(raw);
-    if (!parsed.success) throw new Error(`${via.label}: invalid answer to ${contract.name}`);
-    cleanup(resultKey);
-    if (!parsed.data.ok) throw new Error(parsed.data.error || `${via.label} refused ${contract.name}`);
-    return (await contract.output.parseAsync(parsed.data.output)) as ZodOutput<O>;
-  }
-  cleanup(commandKey);
-  throw new Error(`${via.label} did not answer ${contract.name} in time`);
-}
-
-/** `useRpc`, but an input tagged with another host's `HostVia` goes through the metadata bridge. */
-export function useHostedRpc<I extends ZodType, O extends ZodType>(contract: PluginRpcContract<I, O>) {
-  const local = useRpc(contract);
-  return useCallback(
-    async (input: Parameters<typeof local>[0], via?: HostVia): Promise<ZodOutput<O>> => {
-      if (!via) return local(input);
-      return invokeHostAction(via, contract, input);
-    },
-    [local, contract],
-  );
 }

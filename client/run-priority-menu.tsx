@@ -1,4 +1,4 @@
-import { useTranslation } from "@getpaseo/plugin/client";
+import { useRpc, useTranslation } from "@getpaseo/plugin/client";
 import { Icon } from "@getpaseo/plugin/client/ui";
 import { useEffect, useState } from "react";
 import { Pressable, Text, View } from "react-native";
@@ -10,8 +10,7 @@ import { applyDraft, childrenChecked, draftFor, exemptRequest, inheritRequest, p
 import type { Theme } from "./theme";
 import { semanticColor } from "./semantic-colors";
 import { useRaise } from "./raise";
-import { useHostedRpc } from "./host-bridge";
-import type { HostVia } from "./peer-snapshot";
+
 
 /** The small tag a run exempt from burn rate limiting wears in a Runs view row, where its priority control would be (ADR 2026-11-23-quota-exempt-runs). */
 export function RunExemptTag(props: { theme: Theme }) {
@@ -30,11 +29,11 @@ export function RunExemptTag(props: { theme: Theme }) {
  * Stepping and typing only change the draft; "Apply" (or Enter) sends it, so a stray tap never reorders runs. "Reset" and the
  * checkbox send at once. The server is asked, then the overview is read again (`onChanged`).
  */
-export function RunPriorityMenu(props: { theme: Theme; runId: string; view: RunPriorityView; via?: HostVia; onChanged: () => void }) {
-  const { theme, runId, view, via, onChanged } = props;
+export function RunPriorityMenu(props: { theme: Theme; runId: string; view: RunPriorityView; onChanged: () => void }) {
+  const { theme, runId, view, onChanged } = props;
   const { t } = useTranslation(messages);
-  const send = useHostedRpc(setRunPriorityRpc);
-  const sendExempt = useHostedRpc(setRunQuotaExemptRpc);
+  const send = useRpc(setRunPriorityRpc);
+  const sendExempt = useRpc(setRunQuotaExemptRpc);
   const [stage, setStage] = useState<ExemptStage>("idle");
   // The "Apply to children" box as the user set it in this menu (undefined until touched): the exempt action carries it, as does the priority's.
   const [children, setChildren] = useState<boolean | undefined>(undefined);
@@ -65,7 +64,7 @@ export function RunPriorityMenu(props: { theme: Theme; runId: string; view: RunP
     if (!request) return;
     setBusy(true);
     setError(null);
-    send(request, via)
+    send(request)
       .then(onChanged)
       .catch((failure: unknown) => setError(t("runs.priorityFailed", { error: failure instanceof Error ? failure.message : String(failure) })))
       .finally(() => setBusy(false));
@@ -76,7 +75,7 @@ export function RunPriorityMenu(props: { theme: Theme; runId: string; view: RunP
     if (!next.send) return;
     setBusy(true);
     setError(null);
-    sendExempt(exemptRequest(runId, view, children), via)
+    sendExempt(exemptRequest(runId, view, children))
       .then(onChanged)
       .catch((failure: unknown) => setError(t("runs.exemptFailed", { error: failure instanceof Error ? failure.message : String(failure) })))
       .finally(() => setBusy(false));

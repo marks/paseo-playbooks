@@ -8,6 +8,7 @@ export const cardsEn = {
     offlineLine: "{{host}} is offline: showing its last known state.",
     errorLine: "{{host}}: {{error}}",
     toggle: "Show runs from {{host}}",
+    remoteGate: "This gate is on {{host}}. Open its workspace to decide it there.",
   },
   launch: { deferred: "Waiting for prerequisites", blocked: "Blocked", reservations: "Launch reservations ({{count}})", dismiss: "Dismiss", playbook: "Playbook", runId: "Run ID", status: "Status", actions: "Actions", openWorkspace: "Open workspace", starting: "Starting", permission: "Waiting for permission", openManager: "Open manager", modeWarning: "The manager may ask for permission. Set manager.mode in the playbook or project defaults for unattended runs." },
   summary: {
@@ -218,6 +219,7 @@ export const cardsFr = {
     offlineLine: "{{host}} est hors ligne : affichage du dernier état connu.",
     errorLine: "{{host}} : {{error}}",
     toggle: "Afficher les exécutions de {{host}}",
+    remoteGate: "Cette validation est sur {{host}}. Ouvrez son espace de travail pour y répondre.",
   },
   launch: { deferred: "En attente des prérequis", blocked: "Bloqué", reservations: "Réservations de lancement ({{count}})", dismiss: "Masquer", playbook: "Playbook", runId: "ID d’exécution", status: "État", actions: "Actions", openWorkspace: "Ouvrir l’espace de travail", starting: "Démarrage", permission: "En attente d’autorisation", openManager: "Ouvrir le gestionnaire", modeWarning: "Le gestionnaire peut demander une autorisation. Configurez manager.mode dans le playbook ou les valeurs par défaut du projet pour les exécutions sans surveillance." },
   summary: {
@@ -428,6 +430,7 @@ export const cardsZh = {
     offlineLine: "{{host}} 已离线：显示上次已知状态。",
     errorLine: "{{host}}：{{error}}",
     toggle: "显示 {{host}} 的运行",
+    remoteGate: "该审批位于 {{host}}。打开其工作区以在那里作出决定。",
   },
   launch: { deferred: "等待启动条件", blocked: "已阻塞", reservations: "启动预留（{{count}}）", dismiss: "隐藏", playbook: "Playbook", runId: "运行 ID", status: "状态", actions: "操作", openWorkspace: "打开工作区", starting: "正在启动", permission: "等待授权", openManager: "打开管理器", modeWarning: "管理器可能会请求权限。若要无人值守运行，请在 Playbook 或项目默认配置中设置 manager.mode。" },
   summary: {

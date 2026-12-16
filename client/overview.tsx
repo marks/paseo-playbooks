@@ -41,9 +41,8 @@ import { OverviewRunForm, RunPlaybookButton } from "./start-form";
 import { openJobsLabel, Stages, batchName } from "./stages";
 import { stepShortTitle, stepTitle, stepTitleOf, withAlpha, type Theme } from "./theme";
 import { semanticColor } from "./semantic-colors";
-import { useHostedRpc } from "./host-bridge";
-import { hostKey, hostOf, viaOfLaunch, viaOfRun, withHost, type HostRef, type HostedLaunch, type HostedRun } from "./peer-snapshot";
 import { usePeerHostOverviews } from "./host-bridge";
+import { hostKey, hostOf, isRemote, withHost, type HostRef, type HostedLaunch, type HostedRun } from "./peer-snapshot";
 import { hostViewSettings } from "../shared/host-view-settings";
 
 /** The panel's translator, for the helpers that build text outside a component. */
@@ -1140,6 +1139,7 @@ function NeedsYouRow(props: {
   const [open, setOpen] = useState(false);
   const [deferring, setDeferring] = useState(false);
   const refresh = useStoreRefresh();
+  const remote = isRemote(run);
   const warning = semanticColor(theme, "waiting");
   const summary = gateText(gate).summary.split("\n")[0] || t("cards.gate.isWaiting", { step: stepTitleOf(run.playbook, gate.stepId) });
   return (
@@ -1173,14 +1173,20 @@ function NeedsYouRow(props: {
       </View>
       {open ? (
         <View style={{ paddingHorizontal: 12, paddingBottom: 12, paddingLeft: props.compact ? 12 : 116, maxWidth: 760 }}>
-          <GateActions theme={theme} run={run} gate={gate} hostLabel={props.hostLabel} onDecided={refresh} />
-          {gate.kind === "permission" ? null : (
-            <View style={{ gap: 8, marginTop: 10 }}>
-              <Pressable accessibilityRole="button" accessibilityState={{ expanded: deferring }} accessibilityLabel={t("cards.row.deferLabel")} onPress={() => setDeferring(!deferring)} style={{ alignSelf: "flex-start", borderRadius: 7, borderWidth: 1, borderColor: theme.colors.border, paddingHorizontal: 12, paddingVertical: 6 }}>
-                <Text style={{ color: theme.colors.foregroundMuted, fontSize: 12, fontWeight: "600" }}>{deferring ? t("cards.row.cancelDefer") : t("cards.row.defer")}</Text>
-              </Pressable>
-              {deferring ? <DeferForm theme={theme} run={run} gate={gate} hostLabel={props.hostLabel} others={props.allRuns} onDone={() => { setDeferring(false); setOpen(false); refresh(); }} /> : null}
-            </View>
+          {remote ? (
+            <Text style={{ color: theme.colors.foregroundMuted, fontSize: 12 }}>{t("cards.host.remoteGate", { host: props.hostLabel })}</Text>
+          ) : (
+            <>
+              <GateActions theme={theme} run={run} gate={gate} hostLabel={props.hostLabel} onDecided={refresh} />
+              {gate.kind === "permission" ? null : (
+                <View style={{ gap: 8, marginTop: 10 }}>
+                  <Pressable accessibilityRole="button" accessibilityState={{ expanded: deferring }} accessibilityLabel={t("cards.row.deferLabel")} onPress={() => setDeferring(!deferring)} style={{ alignSelf: "flex-start", borderRadius: 7, borderWidth: 1, borderColor: theme.colors.border, paddingHorizontal: 12, paddingVertical: 6 }}>
+                    <Text style={{ color: theme.colors.foregroundMuted, fontSize: 12, fontWeight: "600" }}>{deferring ? t("cards.row.cancelDefer") : t("cards.row.defer")}</Text>
+                  </Pressable>
+                  {deferring ? <DeferForm theme={theme} run={run} gate={gate} hostLabel={props.hostLabel} others={props.allRuns} onDone={() => { setDeferring(false); setOpen(false); refresh(); }} /> : null}
+                </View>
+              )}
+            </>
           )}
         </View>
       ) : null}
@@ -1205,6 +1211,7 @@ function WaitingRow(props: {
   const { t } = useTranslation(messages);
   const [open, setOpen] = useState(false);
   const refresh = useStoreRefresh();
+  const remote = isRemote(run);
   const summary = gateText(gate).summary.split("\n")[0] || t("cards.gate.isWaiting", { step: stepTitleOf(run.playbook, gate.stepId) });
   return (
     <Raised style={{ borderTopWidth: props.first ? 0 : 1, borderTopColor: theme.colors.border }}>
@@ -1218,7 +1225,7 @@ function WaitingRow(props: {
           </Text>
           <WaitingInfo theme={theme} gate={gate} />
         </View>
-        <BringBack theme={theme} run={run} gate={gate} hostLabel={props.hostLabel} />
+        {!remote ? <BringBack theme={theme} run={run} gate={gate} hostLabel={props.hostLabel} /> : null}
         <Pressable accessibilityRole="button" accessibilityState={{ expanded: open }} accessibilityLabel={t(open ? "cards.row.closeLabel" : "cards.row.decideLabel", { summary })} onPress={() => setOpen(!open)} style={{ borderRadius: 7, paddingHorizontal: 12, paddingVertical: 6, backgroundColor: theme.colors.surface2 }}>
           <Text style={{ color: theme.colors.foreground, fontSize: 12, fontWeight: "600" }}>{t(open ? "cards.row.close" : "cards.row.decide")}</Text>
         </Pressable>
@@ -1226,7 +1233,11 @@ function WaitingRow(props: {
       </View>
       {open ? (
         <View style={{ paddingHorizontal: 12, paddingBottom: 12, maxWidth: 760 }}>
-          <GateActions theme={theme} run={run} gate={gate} hostLabel={props.hostLabel} onDecided={refresh} />
+          {remote ? (
+            <Text style={{ color: theme.colors.foregroundMuted, fontSize: 12 }}>{t("cards.host.remoteGate", { host: props.hostLabel })}</Text>
+          ) : (
+            <GateActions theme={theme} run={run} gate={gate} hostLabel={props.hostLabel} onDecided={refresh} />
+          )}
         </View>
       ) : null}
     </Raised>
@@ -1390,7 +1401,7 @@ function DeferredLaunchRows({ theme, launches, showHost }: {
   showHost: boolean;
 }) {
   const { t } = useTranslation(messages);
-  const dismiss = useHostedRpc(dismissLaunchRpc);
+  const dismiss = useRpc(dismissLaunchRpc);
   const refresh = useStoreRefresh();
   const toast = useToast();
 
@@ -1398,7 +1409,7 @@ function DeferredLaunchRows({ theme, launches, showHost }: {
     <View style={{ borderWidth: 1, borderColor: theme.colors.border, borderRadius: 8 }}>
       {launches.map((launch, index) => {
         const { runId, playbook, deferred, blockers } = launch;
-        const via = viaOfLaunch(launch);
+        const remote = isRemote(launch);
         const hostLabel = hostOf(launch)?.label;
         return (
         <View key={hostKey(launch, runId)} style={{ flexDirection: "row", alignItems: "flex-start", gap: 12, padding: 12, borderTopWidth: index ? 1 : 0, borderColor: theme.colors.border }}>
@@ -1411,9 +1422,9 @@ function DeferredLaunchRows({ theme, launches, showHost }: {
               <Text key={index} selectable style={{ color: theme.colors.foregroundMuted }}>{ref} · {detail}</Text>
             ))}
           </View>
-          {!via || launch.workspaceId ? (
+          {!remote ? (
             <Button theme={theme} label={t("cards.launch.dismiss")} onPress={() => {
-              void dismiss({ runId }, via).then(refresh)
+              void dismiss({ runId }).then(refresh)
                 .catch((error: unknown) => toast.error(error instanceof Error ? error.message : String(error)));
             }} />
           ) : null}
@@ -1433,7 +1444,7 @@ function LaunchReservations({ theme, launches, showHost, onOpenWorkspace, onOpen
 }) {
   const { t } = useTranslation(messages);
   const toast = useToast();
-  const dismiss = useHostedRpc(dismissLaunchRpc);
+  const dismiss = useRpc(dismissLaunchRpc);
   const refresh = useStoreRefresh();
   const [open, setOpen] = useState(false);
   const title = t("cards.launch.reservations", { count: launches.length });
@@ -1469,7 +1480,7 @@ function LaunchReservations({ theme, launches, showHost, onOpenWorkspace, onOpen
             </View>
             {launches.map((launch) => {
               const { runId, playbook, error, waiting, workspaceId, managerAgentId, dismissible } = launch;
-              const via = viaOfLaunch(launch);
+              const remote = isRemote(launch);
               const hostLabel = hostOf(launch)?.label;
               return (
               <View role="row" key={hostKey(launch, runId)} style={{ ...row, borderTopWidth: 1, borderTopColor: theme.colors.border }}>
@@ -1488,9 +1499,9 @@ function LaunchReservations({ theme, launches, showHost, onOpenWorkspace, onOpen
                   {workspaceId && onOpenWorkspace ? (
                     <Button theme={theme} label={t("cards.launch.openWorkspace")} onPress={() => onOpenWorkspace(workspaceId, hostOf(launch))} />
                   ) : null}
-                  {dismissible && (!via || workspaceId) ? (
+                  {dismissible && !remote ? (
                     <Button theme={theme} label={t("cards.launch.dismiss")} onPress={() => {
-                      void dismiss({ runId }, via).then(refresh)
+                      void dismiss({ runId }).then(refresh)
                         .catch((error: unknown) => toast.error(error instanceof Error ? error.message : String(error)));
                     }} />
                   ) : null}
@@ -1785,12 +1796,13 @@ function RunRow(props: {
   // The line is drawn on the folded columns: a folded block holds the marks of the steps inside it.
   const doneColumn = shape.columns.length;
   const { color, position, marks } = runLine(theme, state.tone, shape.columnOfStep, doneColumn, state.position, state.marks);
-  const markSeen = useHostedRpc(markRunSeenRpc);
+  const markSeen = useRpc(markRunSeenRpc);
   const refresh = useStoreRefresh();
   /** Opening a finished run from here marks it seen: a green done run turns grey. */
   const opened = () => {
-    if (isActive(run) || run.seenAt) return;
-    void markSeen({ runId: run.id }, viaOfRun(run))
+    // Another host's run stays read-only: opening its workspace never marks it seen here.
+    if (isRemote(run) || isActive(run) || run.seenAt) return;
+    void markSeen({ runId: run.id })
       .then(refresh)
       .catch((error: unknown) => console.error("[playbooks] mark seen failed", error));
   };
@@ -2050,7 +2062,7 @@ function Lane(props: { theme: Theme; child: FanoutChildInfo; compact: boolean; r
   const [history, setHistory] = useState(false);
   const refresh = useStoreRefresh();
   const restarts = child.previous.length;
-  const priority = run?.quotaPriority && isActive(run) ? <RunPriorityMenu theme={theme} runId={run.id} view={run.quotaPriority} via={viaOfRun(run)} onChanged={refresh} /> : run?.quotaExempt && isActive(run) ? <RunExemptTag theme={theme} /> : null;
+  const priority = !isRemote(run) && run?.quotaPriority && isActive(run) ? <RunPriorityMenu theme={theme} runId={run.id} view={run.quotaPriority} onChanged={refresh} /> : !isRemote(run) && run?.quotaExempt && isActive(run) ? <RunExemptTag theme={theme} /> : null;
   return (
     <Raised style={{ gap: 2 }}>
     <Pressable
@@ -2104,7 +2116,7 @@ function RunActions(props: {
   onOpenWorkspace?: (workspaceId: string, host?: HostRef) => void;
 }) {
   const { theme, run } = props;
-  const archive = useHostedRpc(archiveRunRpc);
+  const archive = useRpc(archiveRunRpc);
   const { t } = useTranslation(messages);
   const refresh = useStoreRefresh();
   const toast = useToast();
@@ -2112,21 +2124,21 @@ function RunActions(props: {
   const archivable = isTerminal(run.status) && !isActive(run);
   return (
     <View style={{ width: props.compact ? undefined : ACTIONS_WIDTH, flexDirection: "row", justifyContent: "flex-end", alignItems: "center", gap: 10 }}>
-      {run.quotaPriority && isActive(run) ? <RunPriorityMenu theme={theme} runId={run.id} view={run.quotaPriority} via={viaOfRun(run)} onChanged={refresh} /> : run.quotaExempt && isActive(run) ? <RunExemptTag theme={theme} /> : null}
+      {!isRemote(run) && run.quotaPriority && isActive(run) ? <RunPriorityMenu theme={theme} runId={run.id} view={run.quotaPriority} onChanged={refresh} /> : !isRemote(run) && run.quotaExempt && isActive(run) ? <RunExemptTag theme={theme} /> : null}
       {props.onOpenAgent && run.managerAgentId ? (
         <IconButton theme={theme} icon="Bot" label={t("cards.actions.openManager", { id: shortId(run) })} onPress={() => props.onOpenAgent!(run.managerAgentId, hostOf(run))} />
       ) : null}
       {props.onOpenWorkspace ? (
         <IconButton theme={theme} icon="SquareArrowOutUpRight" label={t("cards.actions.openWorkspace", { name: props.workspace })} onPress={() => props.onOpenWorkspace!(run.workspaceId, hostOf(run))} />
       ) : null}
-      {archivable ? (
+      {archivable && !isRemote(run) ? (
         <IconButton
           theme={theme}
           icon="Archive"
           label={t("cards.actions.archive", { id: shortId(run) })}
           hint={t("cards.actions.archiveHint")}
           onPress={() =>
-            void archive({ runId: run.id }, viaOfRun(run))
+            void archive({ runId: run.id })
               .then(refresh)
               .catch((error: unknown) => toast.error(error instanceof Error ? error.message : String(error)))
           }

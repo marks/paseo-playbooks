@@ -11,7 +11,7 @@ import { englishTr, type Tr } from "./tr";
 import type { Theme } from "./theme";
 import { runTone } from "./run-tabs";
 import { semanticColor } from "./semantic-colors";
-import { viaOfRun, type HostRef } from "./peer-snapshot";
+import { isRemote, type HostRef } from "./peer-snapshot";
 
 /** What the stages need of a run: a summary or a whole run. */
 export type StageRun = Pick<RunSummary, "id" | "workspaceId" | "createdAt" | "status" | "batch" | "jobs" | "playbook" | "gates" | "after" | "pausedAt" | "rateHold"> & { hostInfo?: HostRef };
@@ -125,7 +125,7 @@ export function Stages(props: { theme: Theme; pipeline: StageRun; runs: readonly
   const { theme, pipeline } = props;
   const { t } = useTranslation(messages);
   const stages = pipeline.playbook.singleton?.stages ?? [];
-  const remote = viaOfRun(pipeline) !== undefined;
+  const remote = isRemote(pipeline);
   const batches = batchesOf(pipeline, props.runs);
   const [now, setNow] = useState(() => Date.now());
   const anyHeld = pipeline.jobs.some((job) => job.waiting.some((place) => place.held));

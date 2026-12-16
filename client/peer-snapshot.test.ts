@@ -4,7 +4,7 @@ import { HOST_BRIDGE_SNAPSHOT_KEY } from "../shared/host-bridge";
 import { summarizeRun, type Playbook, type Run, type RunSummary } from "../shared/types";
 import { newRun } from "../server/engine";
 import { loadPlaybooks } from "../server/loader";
-import { hostKey, hostOf, peerOverviewFromWorkspaces, viaOfLaunch, viaOfRun, withHost, type HostRef, type PeerWorkspace } from "./peer-snapshot";
+import { hostKey, hostOf, isRemote, peerOverviewFromWorkspaces, withHost, type HostRef, type PeerWorkspace } from "./peer-snapshot";
 
 const EXAMPLES = path.resolve(__dirname, "..", "examples");
 let playbook: Playbook;
@@ -57,14 +57,13 @@ describe("peer playbooks snapshots", () => {
     expect(overview.launches).toEqual([]);
   });
 
-  it("routes actions only for remote hosts and carries the run or launch workspace", () => {
+  it("tells the screen which items are remote so their mutations stay hidden", () => {
     const remoteRun = withHost(summary("run_a", "ws1"), host);
-    expect(viaOfRun(remoteRun)).toEqual({ ...host, workspaceId: "ws1" });
-    const launch = withHost({ runId: "run_b", playbook: "PR", projectId: "proj", workspaceId: null, managerAgentId: null, waiting: false, error: null, dismissible: true, blockers: [] }, host);
-    expect(viaOfLaunch(launch)).toEqual({ ...host, workspaceId: null });
+    expect(isRemote(remoteRun)).toBe(true);
     const local: HostRef = { serverId: null, label: "Local", online: true };
     const localRun = withHost(summary("run_a", "ws1"), local);
-    expect(viaOfRun(localRun)).toBeUndefined();
+    expect(isRemote(localRun)).toBe(false);
+    expect(isRemote(summary("run_a", "ws1"))).toBe(false);
     expect(hostKey(remoteRun)).toBe("lab:run_a");
     expect(hostKey(localRun)).toBe("local:run_a");
   });

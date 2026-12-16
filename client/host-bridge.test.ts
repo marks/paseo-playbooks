@@ -1,11 +1,10 @@
 import path from "node:path";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { archiveRunRpc } from "../shared/contracts";
-import { HOST_BRIDGE_COMMAND_PREFIX, HOST_BRIDGE_RESULT_PREFIX, HOST_BRIDGE_SNAPSHOT_KEY } from "../shared/host-bridge";
+import { HOST_BRIDGE_SNAPSHOT_KEY } from "../shared/host-bridge";
 import { summarizeRun, type Playbook, type Run, type RunSummary } from "../shared/types";
 import { newRun } from "../server/engine";
 import { loadPlaybooks } from "../server/loader";
-import { invokeHostAction, watchPeerHostOverviews, type PeerHostSummary, type PeerHostState } from "./host-bridge";
+import { watchPeerHostOverviews, type PeerHostState } from "./host-bridge";
 
 const EXAMPLES = path.resolve(__dirname, "..", "examples");
 let playbook: Playbook;
@@ -29,7 +28,8 @@ type Handlers = {
   update(message: { type: string; payload: { kind: string; workspace?: { id: string; metadata?: Record<string, unknown> }; id?: string } }): void;
 };
 
-function watchSetup(peers: PeerHostSummary[]) {
+/** A peer host whose workspace list can be driven by the test, like `watchAgents`'s fake. */
+function watchSetup(peers: Array<{ serverId: string; label: string; status: string }>) {
   const apis = new Map<string, { workspaces: { list: ReturnType<typeof vi.fn>; ref: ReturnType<typeof vi.fn> } }>();
   const handlers = new Map<string, Handlers>();
   for (const peer of peers) {
@@ -118,86 +118,5 @@ describe("watchPeerHostOverviews", () => {
     await vi.advanceTimersByTimeAsync(0);
     expect(apis.get("lab")!.workspaces.list).toHaveBeenCalledWith({ filter: { includeBackground: true }, subscribe: {} });
     stop();
-  });
-});
-
-describe("invokeHostAction", () => {
-  const via = (serverId: string, workspaceId: string | null): Parameters<typeof invokeHostAction>[0] =>
-    ({ serverId, label: "Homelab", online: true, workspaceId });
-
-  beforeEach(() => {
-    vi.useFakeTimers();
-  });
-  afterEach(() => {
-    vi.useRealTimers();
-  });
-
-  /** A host whose workspace handle records metadata writes and answers with whatever the test puts in `metadata`. */
-  function fakeOwner() {
-    const metadata: Record<string, unknown> = {};
-    const writes: Array<Record<string, unknown>> = [];
-    const handle = {
-      setMetadata: vi.fn(async (patch: Record<string, unknown>) => {
-        writes.push(patch);
-        for (const [key, value] of Object.entries(patch)) {
-          if (value === null) delete metadata[key];
-          else metadata[key] = value;
-        }
-      }),
-      refresh: vi.fn(async () => ({ metadata: { ...metadata } })),
-    };
-    const api = { workspaces: { ref: vi.fn(() => handle) } };
-    return { api, handle, metadata, writes };
-  }
-
-  it("writes a command and answers with the owner's result", async () => {
-    const { api, handle, metadata, writes } = fakeOwner();
-    const promise = invokeHostAction(via("lab", "ws1"), archiveRunRpc, { runId: "run_a" }, () => api as never);
-    await vi.advanceTimersByTimeAsync(0);
-    const commandKey = Object.keys(writes[0]!)[0]!;
-    const resultKey = commandKey.replace(HOST_BRIDGE_COMMAND_PREFIX, HOST_BRIDGE_RESULT_PREFIX);
-    metadata[resultKey] = { v: 1, ok: true, output: { archivedAt: "2026-11-10T11:00:00.000Z" }, at: new Date().toISOString() };
-    await vi.advanceTimersByTimeAsync(300);
-    await expect(promise).resolves.toEqual({ archivedAt: "2026-11-10T11:00:00.000Z" });
-    expect(handle.setMetadata).toHaveBeenCalled();
-    expect(Object.keys(writes[0]!)[0]).toMatch(new RegExp(`^${HOST_BRIDGE_COMMAND_PREFIX.replace(".", "\\.")}`));
-    expect(metadata[resultKey]).toBeUndefined();
-  });
-
-  it("throws the owner's error from a failed result", async () => {
-    const { api, metadata, writes } = fakeOwner();
-    const promise = invokeHostAction(via("lab", "ws1"), archiveRunRpc, { runId: "run_a" }, () => api as never);
-    const rejection = expect(promise).rejects.toThrow("already decided");
-    await vi.advanceTimersByTimeAsync(0);
-    const resultKey = Object.keys(writes[0]!)[0]!.replace(HOST_BRIDGE_COMMAND_PREFIX, HOST_BRIDGE_RESULT_PREFIX);
-    metadata[resultKey] = { v: 1, ok: false, error: "already decided", at: new Date().toISOString() };
-    await vi.advanceTimersByTimeAsync(300);
-    await rejection;
-  });
-
-  it("refuses an action without a workspace", async () => {
-    const promise = invokeHostAction(via("lab", null), archiveRunRpc, { runId: "run_a" }, vi.fn() as never);
-    const rejection = expect(promise).rejects.toThrow("needs a workspace");
-    await rejection;
-  });
-
-  it("cleans up the command and throws when the owner never answers", async () => {
-    const { api, handle } = fakeOwner();
-    const promise = invokeHostAction(via("lab", "ws1"), archiveRunRpc, { runId: "run_a" }, () => api as never);
-    const rejection = expect(promise).rejects.toThrow("did not answer");
-    await vi.advanceTimersByTimeAsync(0);
-    await vi.advanceTimersByTimeAsync(21_000);
-    await rejection;
-    const cleanup = handle.setMetadata.mock.calls.find(([patch]) => Object.keys(patch as Record<string, unknown>).some((key) => key.startsWith(HOST_BRIDGE_COMMAND_PREFIX) && (patch as Record<string, unknown>)[key] === null));
-    expect(cleanup).toBeTruthy();
-  });
-
-  it("wraps a client that cannot be reached", async () => {
-    const getClient = vi.fn(() => {
-      throw new Error("offline");
-    });
-    const promise = invokeHostAction(via("lab", "ws1"), archiveRunRpc, { runId: "run_a" }, getClient as never);
-    const rejection = expect(promise).rejects.toThrow("Could not reach Homelab: offline");
-    await rejection;
   });
 });
